@@ -29,6 +29,8 @@
 #include <rex/logging.h>
 
 #include <atomic>
+#include <chrono>
+#include <cstring>
 #include <cstdint>
 #include <mutex>
 
@@ -94,4 +96,51 @@ REX_HOOK_RAW(sub_82100058) {
     REXLOG_WARN("File reader: two threads asking for a read at the same moment");
   __imp__sub_82100058(ctx, base);
   g_submitting.fetch_sub(1);
+}
+
+// Stage streaming on slow PCs (GitHub issue #5, December 2026).
+//
+// While a race runs, the game streams the next stage in with sub_8210A330: it runs one processing step
+// of the current file after another (sub_8210B018, 8210ACC0, 8210B4B0, 8210AA50) for as long as
+// sub_821225B8 (milliseconds since the frame began, from QueryPerformanceCounter) is under a 16.6 ms
+// budget (the float at 0x8209C42C), and always at least one step. On the Xbox 360 the frame's own work
+// leaves most of that budget to streaming. On a PC whose frame already takes longer (a 4-core Celeron
+// at 25-40 fps), every frame got one small step: stage 2's 14 MB course file took 23 s instead of 0.2 s,
+// the car reached the checkpoint before it was in, and the game drew no course (road and scenery gone,
+// only cars and sky, then Game Over).
+//
+// outrun_stream_min_ms (5): streaming may run at least this long each frame however much of the frame
+// is used already (the budget check reads 0 ms until then). Frames under budget are unchanged.
+REXCVAR_DEFINE_DOUBLE(outrun_stream_min_ms, 5.0, "OutRun",
+                      "Stage streaming: time each frame may spend loading the next stage however long the "
+                      "frame took already (slow PCs reached the checkpoint before the next course was in: no "
+                      "road); 0 = the game's own rule");
+namespace {
+thread_local bool t_streaming = false;
+thread_local std::chrono::steady_clock::time_point t_stream_start;
+std::atomic<bool> g_stream_logged{false};
+}  // namespace
+
+REX_HOOK_RAW(sub_8210A330) {
+  t_streaming = true;
+  t_stream_start = std::chrono::steady_clock::now();
+  __imp__sub_8210A330(ctx, base);
+  t_streaming = false;
+}
+
+REX_HOOK_RAW(sub_821225B8) {
+  __imp__sub_821225B8(ctx, base);
+  if (!t_streaming) return;
+  const double min_ms = REXCVAR_GET(outrun_stream_min_ms);
+  if (min_ms <= 0 || ctx.f1.f64 <= 0) return;
+  const double own =
+      std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t_stream_start).count();
+  if (own >= min_ms) return;
+  uint32_t bits = REX_LOAD_U32(0x8209C42C);
+  float budget;
+  std::memcpy(&budget, &bits, 4);
+  if (ctx.f1.f64 >= budget && !g_stream_logged.exchange(true))
+    REXLOG_INFO("Stage streaming: frame already {:.1f} ms in (budget {:.1f} ms); loading goes on for up to "
+                "{:.1f} ms a frame (outrun_stream_min_ms)", ctx.f1.f64, budget, min_ms);
+  ctx.f1.f64 = 0.0;
 }

@@ -12,6 +12,13 @@
 #                                                   (a folder holding default.xex)
 #   "./OutRun Online Arcade.sh" --update            install the latest release from GitHub (the
 #                                                   game's Check for Updates > Update), then start
+#   "./OutRun Online Arcade.sh" --prepare --game=<package or folder>
+#                                                   RecompLauncher (recomplauncher.json): import with
+#                                                   no window, "progress <0..1> <text>" lines, a wrong
+#                                                   pick as "wrong-input game <reason>" and exit 1;
+#                                                   exit 0 at once when already imported
+#   "./OutRun Online Arcade.sh" --play              RecompLauncher: start; exit 75 when the game files
+#                                                   are not imported, 76 when resources/outrun is missing
 # Other arguments go to the game (for example --fullscreen=true).
 #
 # Steam Deck / Steam: add this file as a non-Steam game. No Proton is needed.
@@ -28,8 +35,12 @@ MARKER=".outrun-import-ok"
 
 have_desktop() { [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; }
 
+LAUNCHER=""   # prepare / play: RecompLauncher, no windows (recomplauncher.json)
+LAST_ERROR=""
 say() {  # message box when a desktop is there, else the terminal
   local kind="$1"; shift
+  LAST_ERROR="$(printf '%b' "$*" | tr '\n' ' ' | sed 's/  */ /g; s/ $//')"
+  if [ -n "$LAUNCHER" ]; then printf '%s: %b\n' "$TITLE" "$*" >&2; return; fi
   if have_desktop && command -v kdialog >/dev/null 2>&1; then
     kdialog --title "$TITLE" "--$kind" "$(printf '%b' "$*")" 2>/dev/null && return
   elif have_desktop && command -v zenity >/dev/null 2>&1; then
@@ -182,6 +193,10 @@ while [ $# -gt 0 ]; do
     --package) package="${2:-}"; shift ;;
     --assets) folder="${2:-}"; shift ;;
     --update) update=1 ;;
+    --prepare) LAUNCHER=prepare ;;
+    --play) LAUNCHER=play ;;
+    --game=*) package="${1#--game=}" ;;
+    --game) package="${2:-}"; shift ;;
     *) args+=("$1") ;;
   esac
   shift
@@ -197,7 +212,64 @@ fi
 
 if [ ! -x "$GAME" ]; then
   say error "resources/outrun is missing. Extract the whole download again."
+  [ -n "$LAUNCHER" ] && exit 76
   exit 1
+fi
+
+progress() { printf 'progress %s %s\n' "$1" "$2"; }
+wrong_input() { printf 'wrong-input game %s\n' "$1"; exit 1; }
+# resources/pc-settings.toml when missing: the game's own first line and defaults
+# (src/pc_settings_store.cpp), so RecompLauncher's settings rows edit a file the game reads as its own.
+write_display_settings() {
+  [ -f "$RES/pc-settings.toml" ] && return
+  printf '%s\n' "# OutRun PC display settings (gpu only once picked in Settings)." "fullscreen = false" \
+    "resolution_scale = 1" "show_fps = false" "outrun_window_resolution = 0" "outrun_present_filter = 0" \
+    "outrun_aspect_ratio = 0" "gpu_native_texture_filtering = 0" "gpu_native_msaa = 4" "color_saturation = 1.0" \
+    "color_contrast = 1.0" "color_black_level = 0.0" "outrun_hud = 0" "outrun_frame_rate = 60" > "$RES/pc-settings.toml"
+}
+# resources/import-manifest.json: the file RecompLauncher waits for (prepare.done in recomplauncher.json,
+# the same file the Windows setup leaves).
+write_import_manifest() {
+  printf '{\n  "title_id": "58410968",\n  "assets": "assets",\n  "default_xex_sha256": "%s"\n}\n' "$XEX_SHA256" \
+    > "$RES/import-manifest.json"
+}
+
+# --prepare: RecompLauncher's setup step (no window, no questions).
+if [ "$LAUNCHER" = prepare ]; then
+  progress 0 "Checking your copy"
+  [ -f "$RES/outrun.toml" ] || cp "$RES/defaults.toml" "$RES/outrun.toml"
+  mkdir -p "$RES/userdata"
+  if [ -f "$ASSETS/$MARKER" ] && { [ -z "$package" ] || [ -d "$package" ] || is_outrun_package "$package"; }; then
+    write_display_settings; write_import_manifest; progress 1 "Already set up"; exit 0
+  fi
+  [ -n "$package" ] || wrong_input "Pick your OutRun Online Arcade package file, the folder that holds it, or its extracted folder with default.xex."
+  [ -e "$package" ] || wrong_input "This file or folder can't be found: $package"
+  if [ -d "$package" ]; then
+    if [ -f "$package/default.xex" ]; then
+      progress 0.1 "Copying game files"
+      import_folder "$package" || wrong_input "${LAST_ERROR:-The game files could not be copied.}"
+    else
+      progress 0.02 "Looking for the package"
+      found=""
+      while IFS= read -r -d '' f; do
+        if is_outrun_package "$f"; then found="$f"; break; fi
+      done < <(find "$package" -maxdepth 3 -type f -size +100M -print0 2>/dev/null)
+      [ -n "$found" ] || wrong_input "No OutRun Online Arcade package (title 58410968, version 0.0.1.5) was found in this folder."
+      progress 0.1 "Unpacking your package"
+      import_package "$found" || wrong_input "${LAST_ERROR:-The package could not be read.}"
+    fi
+  else
+    progress 0.1 "Unpacking your package"
+    import_package "$package" || wrong_input "${LAST_ERROR:-The package could not be read.}"
+  fi
+  write_display_settings; write_import_manifest
+  progress 1 "Ready to play"
+  exit 0
+fi
+# --play: start without asking anything; 75 when the game files are not imported.
+if [ "$LAUNCHER" = play ] && [ ! -f "$ASSETS/$MARKER" ]; then
+  echo "$TITLE: the game files are not imported yet." >&2
+  exit 75
 fi
 
 # The game is built for x86-64-v2: it needs SSE4.2 and POPCNT (Intel Core i3/i5/i7

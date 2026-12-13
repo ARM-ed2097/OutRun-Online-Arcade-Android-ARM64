@@ -25,6 +25,9 @@ int main() {
     session.Stage(0,1); session.Stage(1,2); session.Stage(2,1);
     Check(session.Accept(path,error), "Accept failed");
     Check(*LoadSettings(path)==SettingsValues{1,2,1}, "Restart reload mismatch");
+    // gpu = "auto" (RecompLauncher) reads like no gpu line.
+    { std::ofstream out(path); out << "fullscreen = false\nresolution_scale = 1\nshow_fps = false\ngpu = \"auto\"\n"; }
+    Check(LoadSettings(path).has_value() && (*LoadSettings(path))[7]==0, "gpu = auto refused");
     // Previous four-row prototype files remain readable, but VSync is discarded.
     for (const char* legacy : {"true", "false"}) {
       { std::ofstream out(path); out << "fullscreen = true\nresolution_scale = 3\nshow_fps = true\npresentation_vsync = " << legacy << '\n'; }

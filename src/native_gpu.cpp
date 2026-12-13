@@ -64,6 +64,7 @@
 
 #include "generated/default/outrun_init.h"  // PPCContext, generated function declarations
 #include "native_shaders.h"
+#include "graphics_api.h"
 #include <rex/chrono/clock.h>
 #include <rex/cvar.h>
 #include <rex/hook.h>
@@ -123,6 +124,10 @@ REXCVAR_DEFINE_STRING(gpu_native_hide, "", "GPU",
                       "Native renderer test: hide draws ""a-b"" of each frame, or triangles ""d:a-b"" of draw d");
 REXCVAR_DEFINE_BOOL(gpu_native_debug_layer, false, "GPU",
                     "Native renderer test: enable the D3D12 debug layer and log its messages");
+// Windows before build 19041 has no ID3D12Device8, Plume's Direct3D 12 device (graphics_api.h).
+REXCVAR_DEFINE_INT32(gpu_native_test_no_d3d12, 0, "GPU",
+                     "Native renderer test: pretend Plume's Direct3D 12 cannot start (1 = act like Windows build 17763 "
+                     "when the Graphics API is picked at start, 2 = fail only when the renderer makes its device)");
 REXCVAR_DEFINE_INT32(gpu_native_trace_frame, 0, "GPU",
                      "Native renderer test: log every draw, clear, resolve and target change of this frame (0 = off)");
 REXCVAR_DEFINE_BOOL(gpu_native_f9_trace, false, "GPU",
@@ -1276,6 +1281,7 @@ struct PresentQueue {
   int in_use[Native::Out::kOutMax] = {};
   bool busy = false;
   uint64_t dropped = 0;
+  uint64_t starved = 0;  // pictures shown although behind, as none was shown for 50 ms
   std::atomic<uint64_t> dropped_total{0};  // (read by interp_adapt: Unlimited)
   bool active = false;  // pictures go through it now (game thread only; Frame Rate on, or its last ones queued)
   // Pictures whose GPU work wasn't finished when their time came (Frame Rate's lead learns from it).
@@ -1435,8 +1441,24 @@ void present_thread_main() {
       // Behind (the presenter or the system held this thread up): the next picture is due already,
       // so this one would only be on screen for a moment - shown is the newer one.
       if (g_pq.items.size() > 1 && g_pq.items[1].at > 0 && g_pq.items[1].at <= t) skip = true;
+      // (Vulkan: only for a next picture whose GPU work is done. One still drawing would be shown
+      // later than this one can be, so with the GPU slower than the frames every picture went.)
+      if (skip && g_vulkan && g_pq.items[1].wait) {
+        VkDevice dev = static_cast<VulkanDevice*>(g.device.get())->vk;
+        if (vkGetFenceStatus(dev, g_pq.items[1].wait) != VK_SUCCESS) skip = false;
+      }
       if (const double gap = REXCVAR_GET(gpu_native_interp_show_gap); gap > 0 && g_pq.last > 0 && t - g_pq.last < gap)
         skip = skip || g_pq.items.size() > 1;
+      // Never behind for good: when the GPU is slower than the frames (a weak integrated GPU at
+      // Render Scale 2x/3x), every picture's GPU work ends after the next one is due, so each was
+      // dropped for the next and the window kept its last picture while the game ran on. One shown
+      // at least every 50 ms.
+      if (skip && g_pq.last > 0 && t - g_pq.last > 50.0) {
+        skip = false;
+        if (g_pq.starved++ == 0)
+          REXKRNL_INFO("ORNATIVE presents: the GPU is slower than the frames ({:.0f} ms since the last picture); "
+                       "showing pictures that are behind", t - g_pq.last);
+      }
     }
     if (g_vk_async && vk_slot == UINT32_MAX) skip = true;  // (its pixels didn't reach a presenter buffer)
     if (skip && vk_slot != UINT32_MAX) outrun::native_vk::Unreserve(vk_slot);
@@ -2554,9 +2576,20 @@ bool ensure_device() {
       ID3D12Debug* dbg = nullptr;
       if (SUCCEEDED(D3D12GetDebugInterface(IID_PPV_ARGS(&dbg)))) { dbg->EnableDebugLayer(); dbg->Release(); }
     }
+    if (REXCVAR_GET(gpu_native_test_no_d3d12) == 2)
+      return fail("could not create a D3D12 device (test: gpu_native_test_no_d3d12 = 2)");
     g.api = CreateD3D12Interface();
     if (g.api) g.device = g.api->createDevice(sdk_adapter_name());
-    if (!g.device) return fail("could not create a D3D12 device");
+    if (!g.device) {
+      const uint32_t build = outrun::graphics_api::WindowsBuild();
+      if (build != 0 && build < outrun::graphics_api::kPlumeD3D12MinBuild) {
+        g.api.reset();
+        return fail(fmt::format("could not create a D3D12 device (Plume's needs Windows 10 version 2004, build {}; "
+                                "this is build {}: Settings > Graphics API = Vulkan keeps Plume)",
+                                outrun::graphics_api::kPlumeD3D12MinBuild, build).c_str());
+      }
+      return fail("could not create a D3D12 device");
+    }
 #endif
   }
   g.queue = g.device->createCommandQueue(RenderCommandListType::DIRECT);
@@ -9469,6 +9502,23 @@ bool NativeOn() {
 }
 #define NATIVE_ON() NativeOn()
 namespace outrun {
+// Old Windows (graphics_api.h, portable_app.h OnPreSetup, before the runtime starts): whether a Plume
+// Vulkan device with buffer device addresses can be made. Only called there, never on newer Windows.
+bool PlumeVulkanUsable(std::string* detail) {
+  auto api = CreateVulkanInterface();
+  if (!api) {
+    if (detail) *detail = "no Vulkan instance (vulkan-1.dll missing or no Vulkan 1.x driver)";
+    return false;
+  }
+  auto device = api->createDevice("");
+  if (!device) {
+    if (detail) *detail = "no Vulkan device Plume can use";
+    return false;
+  }
+  const bool ok = device->getCapabilities().bufferDeviceAddress;
+  if (detail) *detail = ok ? "Plume Vulkan device made" : "the Vulkan device has no buffer device addresses";
+  return ok;
+}
 bool NativeRendererActive() { return NativeOn(); }  // (the title screen's build label)
 double NativeFps() { return g_fps.load(); }          // (build_label's Show FPS counter)
 double NativePicturesFps() { return g_fps_pictures.load(); }  // (the same: pictures presented)

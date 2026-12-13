@@ -17,8 +17,14 @@
 #include "userdata_location.h"
 #include "player_log.h"
 #include "graphics_api.h"
+#include "gpu_preference.h"
+#include <chrono>
 #include <filesystem>
+#include <string>
 #include "win32_compat.h"
+#if OUTRUN_HAS_NATIVE && defined(_WIN32)
+namespace outrun { bool PlumeVulkanUsable(std::string* detail); }  // native_gpu.cpp
+#endif
 REXCVAR_DECLARE(bool,outrun_runtime_shortcuts);
 
 class OutrunPortableApp : public rex::ReXApp {
@@ -81,6 +87,15 @@ class OutrunPortableApp : public rex::ReXApp {
     if (!outrun::graphics_api::RegisterGpuPluginCvars())
       REXLOG_WARN("rexgpu-xenos.dll could not be loaded early; Graphics API left to the plugin");
     outrun::pc_menu::LoadPrototypeSettings(config_path());
+#if defined(_WIN32)
+    // The most powerful graphics card on multi-GPU PCs (gpu_preference.h); not under Wine/Proton.
+    if (!outrun::graphics_api::RunningUnderWine(nullptr)) {
+      const auto t0 = std::chrono::steady_clock::now();
+      const std::string picked = outrun::gpu_preference::PickMostPowerful();
+      REXLOG_INFO("Graphics card: {} ({:.0f} ms)", picked,
+                  std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+    }
+#endif
     outrun::multiplayer::Load(config_path());
     config.gpu_plugin = "xenos";
     // The native Plume renderer (native_gpu.cpp) hands its frames to the SDK's
@@ -94,8 +109,24 @@ class OutrunPortableApp : public rex::ReXApp {
       using namespace outrun::graphics_api;
       std::string wineVersion;
       const bool wine = RunningUnderWine(&wineVersion);
-      g_choice = Resolve(rex::cvar::GetFlagByName("gpu"), rex::cvar::GetFlagByName("gpu_native") == "true", wine,
-                         SteamDeckEnvironment());
+      // Windows before build 19041 has no Plume Direct3D 12 (graphics_api.h); test value 1 pretends so.
+      const std::string requested = rex::cvar::GetFlagByName("gpu");
+      const bool native = rex::cvar::GetFlagByName("gpu_native") == "true";
+      const bool deck = SteamDeckEnvironment();
+      const bool testOld = rex::cvar::GetFlagByName("gpu_native_test_no_d3d12") == "1";
+      const uint32_t build = testOld ? kTestOldBuild : WindowsBuild();
+      bool vulkanOk = false;
+      if (NeedsVulkanCheck(requested, native, wine, deck, build)) {
+        std::string detail = "no native renderer in this build";
+        const auto t0 = std::chrono::steady_clock::now();
+#if OUTRUN_HAS_NATIVE && defined(_WIN32)
+        vulkanOk = outrun::PlumeVulkanUsable(&detail);
+#endif
+        REXLOG_INFO("Graphics API: Windows build {}{} has no Plume Direct3D 12; Vulkan check: {} ({:.0f} ms)", build,
+                    testOld ? " (test: gpu_native_test_no_d3d12 = 1)" : "", detail,
+                    std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+      }
+      g_choice = Resolve(requested, native, wine, deck, build, vulkanOk);
       g_choice.wine_version = wineVersion;
       // Under Wine/Proton the Vulkan hand-off waited ~7 ms a frame for the GPU at Swap
       // (Steam Deck): hand over the previous frame instead, as the Linux build does.

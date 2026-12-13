@@ -27,6 +27,7 @@ rm -rf "$OUT/staging-linux" "$OUT/$NAME.tar.gz"
 mkdir -p "$RES" "$STAGE/licenses"
 
 install -m 755 "$PKG/linux/OutRun Online Arcade.sh" "$STAGE/OutRun Online Arcade.sh"
+install -m 644 "$PKG/recomplauncher.json" "$STAGE/recomplauncher.json"
 sed "s/@VERSION@/$VERSION/g" "$PKG/linux/README.txt" > "$STAGE/README.txt"
 cp "$PKG"/licenses/*.txt "$STAGE/licenses/"
 # The Direct3D 12 allocator is Windows-only: its licence does not apply here. The FidelityFX FSR1 / CAS

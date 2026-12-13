@@ -113,7 +113,10 @@ std::optional<SettingsValues> LoadSettings(const std::filesystem::path& path) {
       if (value != "true" && value != "false") throw std::runtime_error("Invalid renderer");
       result[6] = value == "true" ? 0 : 1;
     } else if (index == 7) {
-      if (value != "\"d3d12\"" && value != "\"vulkan\"") throw std::runtime_error("Invalid graphics API");
+      // "auto" (RecompLauncher's Graphics API row, recomplauncher.json) is the same as no gpu line:
+      // the row reads as the cvar shows it, and the game writes gpu only once the player picks it.
+      if (value != "\"d3d12\"" && value != "\"vulkan\"" && value != "\"auto\"")
+        throw std::runtime_error("Invalid graphics API");
       result[7] = value == "\"vulkan\"" ? 1 : 0;
     } else if (index == 8) {
       if (value.size()!=1 || value[0]<'0' || value[0]>'4') throw std::runtime_error("Invalid texture filtering");
