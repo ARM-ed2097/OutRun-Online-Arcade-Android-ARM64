@@ -43,6 +43,8 @@
 #include "guest_memory.h"
 #include "menu_pointer.h"
 #include "menu_footer.h"
+#include "pad_icons.h"
+#include "ultrawide.h"
 
 #include <algorithm>
 #include <bit>
@@ -128,10 +130,15 @@ REXCVAR_DEFINE_BOOL(gpu_native_debug_layer, false, "GPU",
 REXCVAR_DEFINE_INT32(gpu_native_test_no_d3d12, 0, "GPU",
                      "Native renderer test: pretend Plume's Direct3D 12 cannot start (1 = act like Windows build 17763 "
                      "when the Graphics API is picked at start, 2 = fail only when the renderer makes its device)");
+// Intel GPUs run Direct3D 12 under Graphics API auto (graphics_api.h, issue #12).
+REXCVAR_DEFINE_INT32(gpu_native_test_intel, 0, "GPU",
+                     "Native renderer test: 1 = treat the game's GPU as Intel when the Graphics API is picked at start");
 REXCVAR_DEFINE_INT32(gpu_native_trace_frame, 0, "GPU",
                      "Native renderer test: log every draw, clear, resolve and target change of this frame (0 = off)");
 REXCVAR_DEFINE_BOOL(gpu_native_f9_trace, false, "GPU",
                     "Tester tool: F9 traces the next two frames into the log (off in releases)");
+REXCVAR_DEFINE_BOOL(gpu_native_draw_stacks, false, "GPU",
+                    "Native renderer test: with gpu_native_trace_frame, log the guest call stack of each indexed draw");
 REXCVAR_DEFINE_INT32(gpu_native_trace_count, 1, "GPU",
                      "Native renderer test: how many frames gpu_native_trace_frame traces, from that frame on");
 REXCVAR_DEFINE_BOOL(gpu_native_dump_textures, false, "GPU",
@@ -233,6 +240,30 @@ REXCVAR_DEFINE_INT32(gpu_native_query_test, 0, "GPU",
 // enlarged picture parts) or with the race HUD cleared. Applied at once.
 REXCVAR_DEFINE_INT32(outrun_hud, 0, "OutRun/Graphics",
                      "In-race HUD: 0 Original, 1 Sharp (enlarged and sharpened), 2 HD (redrawn), 3 Off").range(0, 3);
+// Settings > Reflections (pause menu, pc-settings.toml; docs/REFLECTIONS.md): the player car's
+// reflection is a cube map the game draws every frame (sub_820F1688: six 256x256 faces, one
+// level). Original keeps that (at the Render Scale, as every target); High and Ultra draw the
+// faces at two and four times the Original's size (2048 at most) and give the cube mipmaps,
+// sampled trilinearly. The game's own drawing, shaders and strengths are unchanged. Applied at once.
+REXCVAR_DEFINE_INT32(outrun_reflections, 0, "OutRun/Graphics",
+                     "Car reflections (native renderer): 0 Original (as the Xbox 360: 256x256 faces, no mipmaps; "
+                     "Render Scale applies), 1 High (faces twice the Original's size, mipmapped), 2 Ultra (four "
+                     "times, up to 2048, mipmapped)")
+    .range(0, 2);
+REXCVAR_DEFINE_INT32(gpu_native_reflection_size, 0, "GPU",
+                     "Reflection test: the cube map's face size in pixels (64-4096, a multiple of 64); 0 = from "
+                     "outrun_reflections")
+    .range(0, 4096);
+REXCVAR_DEFINE_INT32(gpu_native_reflection_mips, -1, "GPU",
+                     "Reflection test: mipmaps for the cube map: -1 = with High and Ultra, 0 = never, 1 = always")
+    .range(-1, 1);
+REXCVAR_DEFINE_INT32(outrun_reflection_update, 6, "OutRun/Graphics",
+                     "Experimental: car reflection faces redrawn each game frame: 6 = all (the Xbox 360's), 3 = half "
+                     "(the whole cube every 2 frames), 2 = a third, 1 = a sixth. Native renderer at Frame Rate 60 "
+                     "only (above 60 every picture redraws all six)")
+    .range(1, 6);
+REXCVAR_DEFINE_INT32(gpu_native_reflection_stats, 0, "GPU",
+                     "Reflection test: every this many frames with a reflection pass, log its GPU time (0 = off)");
 // Frame Rate (FPS-NOTES.md; the scheduling ported from the GoldenEye port's Frame Rate, which grew
 // out of this port's Frame Smoothing): the game itself always runs its 60 steps a second; above 60
 // the renderer draws extra pictures between its frames with every moving thing (camera, cars,
@@ -262,6 +293,25 @@ REXCVAR_DEFINE_DOUBLE(gpu_native_interp_vblank_phase, 0.5, "GPU",
                       "Frame Rate at the screen's rate: where between two refreshes each picture is presented (0-1 "
                       "of a refresh after one; 0.5 = mid-way)")
     .range(0.0, 1.0);
+// Game frames on a screen whose refresh rate isn't a whole multiple of 60 (75, 100, 144, 165 Hz...):
+// the 60 frames a second are timed by the host clock, the screen by its own, so each frame is shown on
+// the first refresh after it is ready - 4 frames over 5 refreshes at 75 Hz, one held twice. Presented as
+// soon as ready, one frame in every few lands within a millisecond or two of a refresh, and a little
+// timing noise decides which refresh shows it; the two clocks drift, so for a few seconds at a time
+// the held frame jumps about (stutter), then it is regular again (smooth). On: each game frame is
+// presented a set time before a refresh (the screen's refreshes followed, as Display Refresh Rate
+// does), the refresh picked from the frame's moment with hysteresis, so which frame is held stays put.
+REXCVAR_DEFINE_BOOL(outrun_present_on_refreshes, true, "OutRun/Graphics",
+                    "Frame Rate 60 (game frames only) on a screen that isn't 60 Hz or a whole multiple (75, 100, "
+                    "144 Hz...): present each game frame a set time before one of the screen's refreshes, so the "
+                    "frames held for an extra refresh stay evenly spaced (Windows, Direct3D 12, V-Sync on)");
+REXCVAR_DEFINE_DOUBLE(gpu_native_refresh_margin_ms, 0.0, "GPU",
+                      "outrun_present_on_refreshes: how long before a refresh each game frame is presented (0 = "
+                      "automatic: 30% of a refresh, 1.5-4 ms)");
+REXCVAR_DEFINE_INT32(gpu_native_refresh_log, 0, "GPU",
+                     "Test: log where presents land between the screen's refreshes (followed with "
+                     "IDXGIOutput::WaitForVBlank) every this many seconds, with a line a second of presents within "
+                     "a millisecond of a refresh and uneven holds (0 = off)");
 REXCVAR_DEFINE_INT32(gpu_native_interp_max_pictures, 8, "GPU",
                      "Frame Rate: most pictures drawn for one game frame (2-8; 8 = 480 a second; Vulkan 2)")
     .range(2, 8);
@@ -547,6 +597,16 @@ struct ResolvedTexture {
   // A colour resolve into a cube map (OutRun's car reflection: six faces drawn
   // each frame, each resolved into its own face of one texture).
   bool cube = false;
+  // The car reflection at Reflections High / Ultra (refl_write_face): R8G8B8A8 with `levels`
+  // mipmaps, each face written by a compute pass; level_views: each level as a 2D array (its
+  // targets), refl_set: the pass's descriptors for refl_src (the face's colour target), refl_tail_set:
+  // the tail pass's (the levels past the face pass's seven).
+  uint32_t levels = 1;
+  std::vector<std::unique_ptr<RenderTextureView>> level_views;
+  std::unique_ptr<RenderDescriptorSet> refl_set;
+  std::unique_ptr<RenderDescriptorSet> refl_tail_set;
+  RenderTexture* refl_src = nullptr;
+  uint64_t refl_src_made = 0;  // g_refl.targets_made when refl_set was made
   // Colour resolves sampled through a guest texture whose fetch swizzle forces
   // a component to 0 or 1 (X8R8G8B8: alpha 1): a view with that mapping each.
   std::unordered_map<uint16_t, std::pair<std::unique_ptr<RenderTextureView>, uint32_t>> swizzled;
@@ -555,7 +615,7 @@ struct ResolvedTexture {
   // Textures outside the CAFF heap can be rewritten by the game (classic Dam's
   // 4x4 sky colour ramp): their bytes are re-hashed once a frame when used.
   bool dynamic = false;
-  int8_t keyboard = -1;  // the menu atlas: 1 with keyboard keys in its button icons, 0 without; -1 other
+  int8_t keyboard = -1;  // the menu atlas: the pad_icons::AtlasStyle its button icons show (0 the game's own, 1 keys); -1 other
   // A HUD texture (hud::kTextures): the Settings > HUD mode it was made for
   // (made again when that changes), and its mip levels when enlarged (its
   // sampler then uses them, though the game samples the base level only).
@@ -916,6 +976,72 @@ struct Native {
 
 Native g;
 
+// --- Car reflections (outrun_reflections; docs/REFLECTIONS.md) ------------------------------
+// The game's reflection object (static; sub_820F1068 makes it at boot, sub_820F1688 draws it):
+// +4 the cube map (256x256 A8R8G8B8, one level), +16 the depth surface and +20 the colour surface
+// each face is drawn in (256x256, 1x). sub_820F1688 draws all six faces every frame it runs (a
+// loop of six: view, scene, Resolve into face n). Original leaves all of it as it is. High and
+// Ultra (or the test cvars) make it "custom": the pass's colour+depth pair gets a set of the
+// larger face size, its viewport and scissor are scaled to it, and each face is written by a
+// compute pass (refl_write_face) into an R8G8B8A8 cube with mipmaps instead of copied.
+constexpr uint32_t kReflObject = 0x82687D30;
+constexpr uint32_t kReflFaceLevels = 7;  // mip levels the face pass writes (a 64x64 tile per group: 64 .. 1)
+constexpr uint32_t kReflTailLevels = 6;  // and the most the tail pass writes after them (4096: 64 tiles -> 32 .. 1)
+constexpr uint32_t kReflMaxFace = 2048;  // High / Ultra: the largest face (the test cvar can go past it)
+struct Reflections {
+  bool in_pass = false;             // inside sub_820F1688
+  bool custom = false;              // this pass is drawn at another size or with mipmaps
+  uint32_t cube = 0, depth = 0, rt = 0;  // the guest objects (kReflObject +4, +16, +20)
+  uint32_t guest = 256;             // the guest's face size
+  uint32_t face = 256;              // host pixels per face side, this pass
+  uint32_t levels = 1;              // mip levels of the host cube, this pass
+  uint32_t face_index = 0;          // faces resolved so far in this pass
+  uint32_t draw_mask = 0x3F;        // faces this pass redraws (outrun_reflection_update)
+  uint32_t cursor = 0;              // the next face a partial update redraws
+  uint32_t last_face = 0, last_levels = 0;  // the last pass's (a change redraws all six)
+  uint64_t passes = 0;
+  uint64_t targets_made = 0;        // create_scene_targets calls (a texture at an old address is not the old one)
+  uint32_t cube_base = 0;           // the cube's guest memory (virtual; logged)
+  uint32_t host_levels = 1;         // mip levels of the host cube now (sampler_slot: 1 = as the game's)
+  bool face_mismatch = false;       // a resolve's face was not the next in order: partial updates off
+  // The face pass (compute), and the tail pass that finishes the chain down to 1x1 from the face
+  // pass's 64x64-tile averages (tiles: float4 a tile, 64x64 tiles a face; no tail pipe: the chain
+  // stops at kReflFaceLevels).
+  std::unique_ptr<RenderPipelineLayout> layout;
+  std::unique_ptr<RenderShader> shader, tail_shader;
+  std::unique_ptr<RenderPipeline> pipe, tail_pipe;
+  std::unique_ptr<RenderBuffer> tiles;
+  bool failed = false;
+  // GPU time of the pass (gpu_native_reflection_stats).
+  std::unique_ptr<RenderQueryPool> times;
+  bool timed[kFrames] = {};
+  bool timing_now = false;          // this pass wrote its start time
+  uint32_t flushes_at_begin = 0;
+  double ms_sum = 0, ms_max = 0;
+  uint32_t ms_n = 0;
+  // Retired mipmapped cubes with their views and sets, kept until the frames in flight are done with
+  // them (the texture is declared first, so it goes last: its views need it).
+  struct Retired {
+    uint64_t frame;
+    std::unique_ptr<RenderTexture> texture;
+    std::vector<std::unique_ptr<RenderTextureView>> views;
+    std::unique_ptr<RenderDescriptorSet> set, tail_set;
+  };
+  std::vector<Retired> retired;
+} g_refl;
+
+// Draws now go into the reflection's pair, drawn larger (a custom pass). By the pair's addresses
+// (the game's own static surfaces, used for nothing else), so a bind outside sub_820F1688 agrees.
+bool refl_scaled_target() {
+  return g_refl.custom && g.guest_rt && g.guest_rt == g_refl.rt && g.guest_depth == g_refl.depth;
+}
+// A face this pass leaves as it is (outrun_reflection_update below 6): its draws, clears and
+// resolve are skipped; the cube keeps the face from an earlier frame.
+bool refl_skipped_face() {
+  return g_refl.in_pass && g_refl.draw_mask != 0x3F && g.guest_rt && g.guest_rt == g_refl.rt &&
+         g_refl.face_index < 6 && !((g_refl.draw_mask >> g_refl.face_index) & 1);
+}
+
 // --- Frame Rate (outrun_frame_rate; FPS-NOTES.md; first Frame Smoothing, from the Perfect Dark
 // port's approach B; the any-rate scheduling from the GoldenEye port's Frame Rate) ----
 //
@@ -1251,6 +1377,13 @@ void note_picture() { g_pictures.fetch_add(1, std::memory_order_relaxed); }
 // The guest vblank each Swap waits for (wait_for_vblank), as now_ms() when the SDK's vsync worker
 // reported it: a frame's moment (interp_schedule), even when Swap came after it.
 std::atomic<double> g_vblank_at_ms{0.0};
+// gpu_native_refresh_log: game frame `seq` (g_rseq) presented at `t` (now_ms()); its GPU work ended at `gpu_end`.
+void refresh_note_present(uint64_t seq, double t, double moment);
+void refresh_note_gpu(uint64_t seq, double gpu_end);
+uint64_t g_rseq = 0;                 // game frames with a picture (game thread)
+uint64_t g_rslot_seq[8] = {};        // (each frame slot's last frame, for its GPU end timestamp)
+// outrun_present_on_refreshes in use: game frames through the present thread, timed on the screen's refreshes.
+bool g_refresh_pace_on = false;
 
 // Presents at set moments on a thread of its own while Frame Rate is above 60 (all of them:
 // present_to_presenter is not called from two threads): the game thread queues a frame's
@@ -1261,7 +1394,7 @@ struct PresentQueue {
   // moment, for gpu_native_interp_late_log)
   // lead: Frame Rate's lead when it was scheduled (Vulkan: the lead each picture needed, below); due: the
   // time the lead is measured against (a picture presented again early for keep cadence: its own time).
-  struct Item { double at; uint32_t k; VkFence wait; double queued = 0, moment = 0; bool real = true; float lead = -1; double due = 0; };
+  struct Item { double at; uint32_t k; VkFence wait; double queued = 0, moment = 0; bool real = true; float lead = -1; double due = 0; uint64_t seq = 0; };
   std::mutex mutex;
   std::condition_variable cv;
   std::deque<Item> items;
@@ -1467,6 +1600,7 @@ void present_thread_main() {
       if (!g_vulkan && g.out.ready && g.out.ready->GetCompletedValue() < g.out.tex_ready[it.k]) late_gpu = true;
 #endif
       if (late_gpu) g_pq.gpu_late.fetch_add(1, std::memory_order_relaxed);
+      if (REXCVAR_GET(gpu_native_refresh_log) > 0 && it.real && it.seq) refresh_note_present(it.seq, t, it.moment);
       if (g_vk_async) vk_present_slot(it.k, vk_slot);
       else present_to_presenter(it.k);
       note_picture();
@@ -1538,14 +1672,15 @@ void present_thread_main() {
     g_pq.cv.notify_all();
   }
 }
-void present_at(double at, uint32_t k, double moment = 0, bool real = true, float lead = -1, double due = 0) {
+void present_at(double at, uint32_t k, double moment = 0, bool real = true, float lead = -1, double due = 0,
+                uint64_t seq = 0) {
   {
     std::lock_guard<std::mutex> lock(g_pq.mutex);
     if (!g_pq.started) {
       g_pq.started = true;
       std::thread(present_thread_main).detach();
     }
-    g_pq.items.push_back({at, k, g_vulkan ? g_vk_wait[k] : VK_NULL_HANDLE, now_ms(), moment, real, lead, due > 0 ? due : at});
+    g_pq.items.push_back({at, k, g_vulkan ? g_vk_wait[k] : VK_NULL_HANDLE, now_ms(), moment, real, lead, due > 0 ? due : at, seq});
     if (g_vulkan) g_vk_wait[k] = VK_NULL_HANDLE;
     ++g_pq.in_use[k];
   }
@@ -1591,7 +1726,7 @@ uint32_t free_frame(uint32_t start, uint32_t taken) {
 // before it (presented from the game thread, 3 shared frames and presenter lists in turn).
 bool present_via_thread() {
   Native::Out& o = g.out;
-  if (g_interp.on || g_vk_async) {
+  if (g_interp.on || g_vk_async || g_refresh_pace_on) {
     if (!g_pq.active) {
       g_pq.active = true;
       o.ring = Native::Out::kOutMax;
@@ -1735,6 +1870,7 @@ void warm_pipelines();
 uint32_t alloc_texture_slot();
 void close_open_query();
 void harvest_queries(uint32_t s);
+void refl_harvest_time(uint32_t s);
 void begin_vulkan_query();
 void reset_vulkan_queries();
 
@@ -2775,6 +2911,11 @@ Native::ColorTarget& color_target(uint32_t rt) {
 void set_size_for(uint32_t rt, uint32_t depth, uint32_t& w, uint32_t& h) {
   w = g_scene_w;
   h = g_scene_h;
+  // The reflection's pair, drawn larger (Reflections High / Ultra): a set of one face.
+  if (g_refl.custom && rt && rt == g_refl.rt && depth == g_refl.depth) {
+    w = h = g_refl.face;
+    return;
+  }
   if (rt || !depth) return;
   const uint32_t d = g32(depth + 36);
   const uint32_t sw = ((d >> 18) & 0x3FFF) + 1, sh = ((d >> 3) & 0x7FFF) + 1;
@@ -2788,6 +2929,7 @@ void set_size_for(uint32_t rt, uint32_t depth, uint32_t& w, uint32_t& h) {
 // scene-sized set for colour surface rt draws into rt's colour target.
 void create_scene_targets(const RenderMultisampling& msaa, uint32_t rt, uint32_t w, uint32_t h) {
   if (!w || !h) { w = g_scene_w; h = g_scene_h; }
+  ++g_refl.targets_made;
   if (rt && msaa.sampleCount == RenderSampleCount::COUNT_1 && w == g_scene_w && h == g_scene_h) {
     g.scene.reset();
     g.scene_color = color_target(rt).color.get();
@@ -3610,15 +3752,21 @@ struct PreparedTexture {
   bool hud_pending = false;  // as ResolvedTexture::hud_pending
 };
 
-// Keyboard keys in the menus' button icons while no controller is connected
-// (user request): the front end's 2048x2048 DXT3 atlas holds the 36x36 A, X
+// Keyboard keys in the menus' button icons for keyboard prompts (user request),
+// and Kenney's icons for PlayStation, Nintendo, Steam Deck and Xbox Series
+// controllers (pad_icons.h: Help & Options > Settings > Button Prompts and
+// Controller Icons): the front end's 2048x2048 DXT3 atlas holds the 36x36 A, X
 // and Y icons in a row at (1288, 1008) and the B icon at (2012, 732). Each is
 // drawn over in place with a key cap naming the key that does that job in
-// the menus (Enter, Esc, Q, E), so every screen that shows them changes alike.
+// the menus (Enter, Esc, Q, E) or with the controller's button in that place,
+// so every screen that shows them changes alike. The game's own style (an Xbox
+// pad, or Controller Icons > Xbox 360) leaves the atlas as it is.
 namespace keyglyphs {
-struct Icon { uint32_t x, y; char button; const char* key; };
-constexpr Icon kIcons[] = {{1288, 1008, 'A', "Enter"}, {2012, 732, 'B', "Esc"}, {1324, 1008, 'X', "Q"},
-                           {1360, 1008, 'Y', "E"}};
+struct Icon { uint32_t x, y; char button; const char* key; outrun::pad_icons::Button pad; };
+constexpr Icon kIcons[] = {{1288, 1008, 'A', "Enter", outrun::pad_icons::kA},
+                           {2012, 732, 'B', "Esc", outrun::pad_icons::kB},
+                           {1324, 1008, 'X', "Q", outrun::pad_icons::kX},
+                           {1360, 1008, 'Y', "E", outrun::pad_icons::kY}};
 constexpr uint32_t kSize = 36;
 
 uint16_t to565(int r, int g, int b) { return uint16_t(((r * 31 + 127) / 255) << 11 | ((g * 63 + 127) / 255) << 5 | ((b * 31 + 127) / 255)); }
@@ -3638,7 +3786,9 @@ void block_colour(const uint8_t* block, int& r, int& g, int& b) {
 // Linux: the key's name in a bold face from the system fonts, with stb_truetype
 // (as GDI's DrawText does on Windows: em height, centred, grey anti-aliasing).
 std::vector<uint8_t> load_key_font() {
-  for (const char* path : {"/usr/share/fonts/noto/NotoSans-Black.ttf", "/usr/share/fonts/noto/NotoSans-Bold.ttf",
+  for (const char* path : {"/System/Library/Fonts/Supplemental/Arial Black.ttf",
+                           "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
+                           "/usr/share/fonts/noto/NotoSans-Black.ttf", "/usr/share/fonts/noto/NotoSans-Bold.ttf",
                            "/usr/share/fonts/TTF/NotoSans-Bold.ttf", "/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf",
                            "/usr/share/fonts/TTF/DejaVuSans-Bold.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
                            "/usr/share/fonts/liberation/LiberationSans-Bold.ttf",
@@ -3798,8 +3948,8 @@ void encode_bc2(const uint8_t* rgba, uint32_t stride, uint8_t* out) {
 }
 
 // The menu atlas? Its icons' colours give it away (green A, red B, blue X,
-// yellow Y). Then, without a controller, the keys go in. Returns
-// PreparedTexture::keyboard.
+// yellow Y). Then the keys or Kenney's icons go in (pad_icons::AtlasStyle).
+// Returns PreparedTexture::keyboard: the style shown.
 int8_t apply(PreparedTexture& p, uint32_t fmt) {
   if (fmt != 19 || p.width != 2048 || p.height != 2048 || p.levels.empty()) return -1;
   const auto& lv = p.levels[0];
@@ -3813,17 +3963,28 @@ int8_t apply(PreparedTexture& p, uint32_t fmt) {
                                        : r > b + 60 && g > b + 40;
     if (!ok) return -1;
   }
-  if (outrun::pointer::controllerConnected.load()) return 0;
-  static const std::vector<std::vector<uint8_t>> keys = [] {
-    std::vector<std::vector<uint8_t>> k;
-    for (const Icon& icon : kIcons) k.push_back(render_key(icon.key));
-    return k;
-  }();
-  for (size_t i = 0; i < std::size(kIcons); ++i)
+  const int style = outrun::pad_icons::AtlasStyle();
+  if (style == outrun::pad_icons::kGameArt) return 0;
+  // Each style's four icons, made once (the texture worker and the game thread may both get here).
+  static std::mutex made_lock;
+  static std::vector<std::vector<uint8_t>> made[outrun::pad_icons::kSteamDeck + 1];
+  std::vector<std::vector<uint8_t>> icons;
+  {
+    std::lock_guard lock(made_lock);
+    auto& m = made[std::clamp(style, 0, int(outrun::pad_icons::kSteamDeck))];
+    if (m.empty())
+      for (const Icon& icon : kIcons)
+        m.push_back(style == outrun::pad_icons::kKeys ? render_key(icon.key)
+                                                      : outrun::pad_icons::RenderIcon(style, icon.pad, kSize));
+    icons = m;
+  }
+  for (size_t i = 0; i < std::size(kIcons); ++i) {
+    if (icons[i].size() != kSize * kSize * 4) continue;  // (no icon: the game's own stays)
     for (uint32_t by = 0; by < kSize; by += 4)
       for (uint32_t bx = 0; bx < kSize; bx += 4)
-        encode_bc2(keys[i].data() + (by * kSize + bx) * 4, kSize * 4, block(kIcons[i].x + bx, kIcons[i].y + by));
-  return 1;
+        encode_bc2(icons[i].data() + (by * kSize + bx) * 4, kSize * 4, block(kIcons[i].x + bx, kIcons[i].y + by));
+  }
+  return int8_t(style);
 }
 }  // namespace keyglyphs
 
@@ -4560,8 +4721,8 @@ uint32_t texture_slot(uint32_t tex, bool may_commit = false) {
     const std::shared_ptr<TextureJob> job = std::move(t.job);
     return commit_texture(t, job->result);
   }
-  // The menu atlas, when a controller comes or goes: its icons again.
-  if (t.texture && t.keyboard >= 0 && may_commit && (t.keyboard == 1) == outrun::pointer::controllerConnected.load()) {
+  // The menu atlas, when its icons change (keys or the controller, its kind, the settings): its icons again.
+  if (t.texture && t.keyboard >= 0 && may_commit && t.keyboard != outrun::pad_icons::AtlasStyle()) {
     g.retired_textures.push_back({g.frames, std::move(t.texture), t.slot});
     PreparedTexture p;
     prepare_texture_hud(f, t.addr, tex, t.content, p);
@@ -4696,6 +4857,24 @@ uint32_t sampler_slot(uint32_t dev, uint32_t sampler, uint32_t tex) {
       bias = 0;
     }
   }
+  // The car reflection's cube with mipmaps (Reflections High / Ultra): sampled through them,
+  // trilinearly (the game's sampler already filters linearly between levels; its cube has one).
+  // (Matched by the texture object, as the draw finds it: the fetch constant holds the GPU's physical
+  // address, 0x1000 past the cube object's virtual one in this range, so it never equals cube_base.)
+  if (g_refl.host_levels > 1 && mag == 1 && min == 1 && ((g32(tex + 48) >> 9) & 3) == 3)
+    if (const ResolvedTexture* r = resolved_for(tex); r && r->cube && r->levels > 1) {
+      static bool logged = false;
+      if (!logged) {
+        logged = true;
+        REXKRNL_INFO("ORNATIVE reflections: cube sampled through texture {:08X} (fetch {:08X}, cube {:08X} at {:08X}): "
+                     "mip filter {} levels {}-{} -> linear 0-{}", tex, g32(fetch + 4), g_refl.cube, g_refl.cube_base,
+                     mip, mip_min, mip_max, r->levels - 1);
+      }
+      mip = 1;
+      mip_min = 0;
+      mip_max = r->levels - 1;
+      bias = 0;
+    }
   // Texture Filtering: off, 2x, 4x, 8x, 16x (the sampler key holds it, so a
   // change makes new samplers as states come up).
   static constexpr int32_t kAniso[] = {0, 2, 3, 4, 5};
@@ -4971,6 +5150,12 @@ void bind_target() {
         create_scene_targets(want, g.guest_rt, want_w, want_h);
         g.bound_fb = nullptr;
       }
+    } else if (key == g.scene_key && g.guest_rt && g.guest_rt == g_refl.rt &&
+               (want_w != g.scene_tw || want_h != g.scene_th)) {
+      // The reflection's set, still bound, at another Reflections size.
+      retire_set(g.scene, g.scene_depth);
+      create_scene_targets(want, g.guest_rt, want_w, want_h);
+      g.bound_fb = nullptr;
     } else if (key != g.scene_key) {
       // Park the bound set, then bring in (or make) this pair's.
       Native::SceneSet& out = g.scene_sets[g.scene_key];
@@ -5191,7 +5376,9 @@ void set_common_state(uint32_t dev) {
   if (f[2] <= 0 || f[3] <= 0 || (g32(dev + 10572) & 0x3F) == 0) {
     f[0] = f[1] = 0; f[2] = float(kGuestW); f[3] = float(kGuestH); f[4] = 0; f[5] = 1;
   }
-  for (int i = 0; i < 4; ++i) f[i] *= float(g_scene_scale);  // guest pixels -> scene pixels
+  // Guest pixels -> target pixels: the Render Scale, or the reflection's own (High / Ultra).
+  const float target_k = refl_scaled_target() ? float(g_refl.face) / float(g_refl.guest) : float(g_scene_scale);
+  for (int i = 0; i < 4; ++i) f[i] *= target_k;
   // Perfect Dark sets an inverted depth range (MinZ 1, MaxZ 0: reversed depth,
   // cleared to 0 and tested GREATER_EQUAL); GoldenEye's "MaxZ 1 if not above
   // MinZ" flattened all its depth to 1. Kept as given, within [0, 1].
@@ -5206,8 +5393,9 @@ void set_common_state(uint32_t dev) {
     const uint32_t tl = g32(dev + kDevWindowScissorTL), br = g32(dev + kDevWindowScissorBR);
     const int32_t l = tl & 0x7FFF, t = (tl >> 16) & 0x7FFF, r = br & 0x7FFF, b = (br >> 16) & 0x7FFF;
     if (r > l && b > t) {
-      const int32_t k = int32_t(g_scene_scale), w = int32_t(tw), h = int32_t(th);
-      scissor = RenderRect(std::min(l * k, w), std::min(t * k, h), std::min(r * k, w), std::min(b * k, h));
+      const int32_t w = int32_t(tw), h = int32_t(th);
+      auto px = [&](int32_t v, int32_t most) { return std::min(int32_t(std::lround(float(v) * target_k)), most); };
+      scissor = RenderRect(px(l, w), px(t, h), px(r, w), px(b, h));
     }
     g.cmd->setScissors(&scissor, 1);
   }
@@ -5785,10 +5973,62 @@ void apply_pending_clears() {
   NTRACE("  deferred resolve clears applied");
 }
 
+// Menus in a frame of another aspect than 16:9 (outrun::ultrawide::CentreMenus): the menu UI library
+// draws its 640x480 stage stretched over the whole frame, in pixels through an orthographic projection
+// (c0.x = 2 / width, c1.y = -2 / height, c3 = (-1, 1)). Its content goes back into the largest centred
+// 16:9 area (the middle of a wider frame; a band across a narrower one), as at 16:9: on each axis a
+// vertex at or past an edge stays there (backgrounds and bars that run to the edge, items parked off
+// screen), every other one is scaled about the centre. Returns false for any other draw.
+struct UwMenu {
+  float s[2] = {1.0f, 1.0f};  // the 16:9 area's size over the frame's, across and down
+  bool at_edge[2] = {false, false};  // something drawn runs to an edge: not cut to the area there
+};
+bool ultrawide_menu(uint32_t dev, UwMenu& m) {
+  static const bool on = outrun::ultrawide::CentreMenus();
+  if (!on) return false;
+  const float w = float(kGuestW), h = float(kGuestH);
+  m.s[0] = std::min(1.0f, h * 16.0f / 9.0f / w);
+  m.s[1] = std::min(1.0f, w * 9.0f / 16.0f / h);
+  if ((m.s[0] > 0.999f && m.s[1] > 0.999f) || (g32(dev + 10572) & 0x3F) != 0x3F) return false;
+  float c[16];
+  for (int i = 0; i < 16; ++i) {
+    const uint32_t u = g32(dev + kDevVsConsts + i * 4);
+    std::memcpy(&c[i], &u, 4);
+  }
+  auto close_to = [](float a, float b) { return std::abs(a - b) <= std::abs(b) * 1e-3f; };
+  return close_to(c[0], 2.0f / w) && c[1] == 0.0f && c[2] == 0.0f && c[4] == 0.0f && close_to(c[5], -2.0f / h) &&
+         c[6] == 0.0f && close_to(c[12], -1.0f) && close_to(c[13], 1.0f);
+}
+// The same draw's scissor, moved with its content; on an axis where nothing drawn reaches an edge it is
+// also kept inside the 16:9 area (items the game parks just off a 16:9 screen stay hidden).
+void set_ultrawide_scissor(uint32_t dev, const UwMenu& m) {
+  const float size[2] = {float(kGuestW), float(kGuestH)};
+  const uint32_t tl = g32(dev + kDevWindowScissorTL), br = g32(dev + kDevWindowScissorBR);
+  float lo[2] = {float(tl & 0x7FFF), float((tl >> 16) & 0x7FFF)}, hi[2] = {float(br & 0x7FFF), float((br >> 16) & 0x7FFF)};
+  if (!(hi[0] > lo[0] && hi[1] > lo[1])) { lo[0] = lo[1] = 0.0f; hi[0] = size[0]; hi[1] = size[1]; }
+  for (int a = 0; a < 2; ++a) {
+    const float l = size[a], c = l * 0.5f, s = m.s[a];
+    auto map = [&](float v) { return v <= 0.0f || v >= l ? v : (v - c) * s + c; };
+    lo[a] = map(lo[a]);
+    hi[a] = map(hi[a]);
+    if (!m.at_edge[a]) {
+      lo[a] = std::max(lo[a], c - l * s * 0.5f);
+      hi[a] = std::min(hi[a], c + l * s * 0.5f);
+    }
+  }
+  const int32_t tw = int32_t(g.bound_w ? g.bound_w : g_scene_w), th = int32_t(g.bound_h ? g.bound_h : g_scene_h);
+  const float k = float(g_scene_scale);
+  const int32_t x0 = std::clamp(int32_t(std::floor(lo[0] * k)), 0, tw), x1 = std::clamp(int32_t(std::ceil(hi[0] * k)), 0, tw);
+  const int32_t y0 = std::clamp(int32_t(std::floor(lo[1] * k)), 0, th), y1 = std::clamp(int32_t(std::ceil(hi[1] * k)), 0, th);
+  RenderRect scissor(x0, y0, std::max(x0, x1), std::max(y0, y1));
+  g.cmd->setScissors(&scissor, 1);
+}
+
 void native_draw(uint32_t dev, uint32_t prim, uint32_t count, const uint32_t* indices,
                  int32_t base_vertex, uint32_t first, uint32_t up_data, uint32_t up_stride,
                  bool restart_16 = true, uint32_t idx_addr = 0, bool idx_wide = false) {
   if (!ensure_device() || count == 0) return;
+  if (refl_skipped_face()) return;  // (outrun_reflection_update: a reflection face kept from before)
   begin_frame();
   const double t_start = prof_ms();
   struct Total {
@@ -5885,6 +6125,8 @@ void native_draw(uint32_t dev, uint32_t prim, uint32_t count, const uint32_t* in
         els.push_back(extra);
       }
 
+  UwMenu uw;  // menus in a frame other than 16:9: see ultrawide_menu
+  const bool uw_on = ultrawide_menu(dev, uw);
   // Index list (rebased to the vertex range actually used); fans -> lists.
   // Indexed draws keep the converted list on the GPU between frames, checked
   // against an xxHash of the guest indices.
@@ -6117,7 +6359,7 @@ void native_draw(uint32_t dev, uint32_t prim, uint32_t count, const uint32_t* in
              (uint64_t(el.usage) << 8 | el.index | uint64_t(uint8_t(el.exp)) << 16 | uint64_t(el.swizzle) << 24) *
                  0xC2B2AE3D27D4EB4Full;
   layout ^= (uint64_t(lo) << 32 | vcount) * 0x9E3779B97F4A7C15ull;
-  Native::VertexCacheEntry* entry = up_data || rects ? nullptr : &g.vertex_cache[layout];
+  Native::VertexCacheEntry* entry = up_data || rects || uw_on ? nullptr : &g.vertex_cache[layout];
   uint64_t content = 0;
   const double t_h = prof_ms();
   const bool hashed = !entry || hash_sources_seh(sources.data(), sources.size(), uint32_t(lo), vcount, &content);
@@ -6144,6 +6386,78 @@ void native_draw(uint32_t dev, uint32_t prim, uint32_t count, const uint32_t* in
                    up_data ? "UP" : from_shader ? "fetch" : "decl");
     ++g.skipped; ++g.skip_reason[4];
     return;
+  }
+  if (uw_on) {  // menus in a frame other than 16:9: positions into the centred 16:9 area
+    size_t pos = els.size();
+    for (size_t e = 0; e < els.size() && pos == els.size(); ++e)
+      if (els[e].usage == 0 && els[e].index == 0 && hfmts[e].kind == HostKind::kF32 && hfmts[e].size >= 8) pos = e;
+    if (pos < els.size()) {
+      const float size[2] = {float(kGuestW), float(kGuestH)};
+      uint8_t* vb = g.upload_ptr + voff + hoffsets[pos];
+      auto at = [&](uint32_t v, int a) {
+        float f;
+        std::memcpy(&f, vb + uint64_t(v) * host_stride + a * 4, 4);
+        return f;
+      };
+      // On each axis that is scaled, kept where it is: a vertex at or past an edge (bars and
+      // backgrounds that run to the edge, items parked off screen), and every corner of a quad that
+      // spans the frame (a background, or a screen wipe sliding across). A turned quad (the loading
+      // screen's spinning rings) is moved whole unless it is all off screen, so it keeps its shape.
+      static thread_local std::vector<uint8_t> keep_buf;
+      std::vector<uint8_t>& keep = keep_buf;  // per vertex and axis: 0 move, 1 keep, 2 move (turned quad)
+      keep.assign(size_t(vcount) * 2, 0);
+      float mn[2] = {1e9f, 1e9f}, mx[2] = {-1e9f, -1e9f};
+      for (uint32_t v = 0; v < vcount; ++v)
+        for (int a = 0; a < 2; ++a) {
+          const float f = at(v, a);
+          mn[a] = std::min(mn[a], f);
+          mx[a] = std::max(mx[a], f);
+          keep[v * 2 + a] = f <= 1.0f || f >= size[a] - 1.0f;
+        }
+      if (prim == 13) {
+        for (size_t q = 0; q + 5 < idx.size(); q += 6) {
+          uint32_t c[4] = {idx[q], idx[q + 1], idx[q + 2], idx[q + 5]};
+          float a0[2] = {1e9f, 1e9f}, a1[2] = {-1e9f, -1e9f};
+          for (int i = 0; i < 4; ++i) {
+            c[i] = uint32_t(int64_t(c[i]) + base_vertex - lo);
+            for (int a = 0; a < 2; ++a) {
+              a0[a] = std::min(a0[a], at(c[i], a));
+              a1[a] = std::max(a1[a], at(c[i], a));
+            }
+          }
+          bool square = true;
+          for (int i = 0; i < 4 && square; ++i) {  // each corner shares x or y with the next
+            const uint32_t n = c[(i + 1) & 3];
+            square = std::abs(at(c[i], 0) - at(n, 0)) < 0.01f || std::abs(at(c[i], 1) - at(n, 1)) < 0.01f;
+          }
+          const bool on_screen = a1[0] > 1.0f && a0[0] < size[0] - 1.0f && a1[1] > 1.0f && a0[1] < size[1] - 1.0f;
+          for (int a = 0; a < 2; ++a) {
+            if (a1[a] - a0[a] >= size[a] - 2.0f) {
+              for (uint32_t i : c) keep[i * 2 + a] = 1;
+            } else if (!square && on_screen) {
+              for (uint32_t i : c) keep[i * 2 + a] = 2;
+              // runs off a 16:9 screen: not cut at 16:9 either
+              if (a0[a] <= 1.0f || a1[a] >= size[a] - 1.0f) uw.at_edge[a] = true;
+            }
+          }
+        }
+      } else {
+        for (int a = 0; a < 2; ++a)
+          if (mx[a] - mn[a] >= size[a] - 2.0f)
+            for (uint32_t v = 0; v < vcount; ++v) keep[v * 2 + a] = 1;
+      }
+      for (int a = 0; a < 2; ++a) {
+        if (uw.s[a] > 0.999f) continue;
+        const float c = size[a] * 0.5f, s = uw.s[a];
+        for (uint32_t v = 0; v < vcount; ++v) {
+          if (keep[v * 2 + a] == 1) { uw.at_edge[a] = true; continue; }
+          const float f = (at(v, a) - c) * s + c;
+          std::memcpy(vb + uint64_t(v) * host_stride + a * 4, &f, 4);
+        }
+      }
+      NTRACE("  ultrawide menu draw: x {} .. {} y {} .. {} at edge {} {}", mn[0], mx[0], mn[1], mx[1], uw.at_edge[0],
+             uw.at_edge[1]);
+    }
   }
   size_t rect_pos = els.size();  // the position element (for the right-angle corner)
   for (size_t e = 0; e < els.size(); ++e)
@@ -6290,6 +6604,7 @@ void native_draw(uint32_t dev, uint32_t prim, uint32_t count, const uint32_t* in
     g_interp.next_pending = true;
   }
   set_common_state(dev);
+  if (uw_on) set_ultrawide_scissor(dev, uw);
   g_interp.next_pending = false;
   if (tracing()) {
     const DrawState& st = g_draw_state;
@@ -6510,13 +6825,23 @@ void copy_scene_to(RenderTexture* dst) {
 // the schedule re-anchors after a real hitch).
 void precise_wait_until(double target_ms) {
 #if !defined(_WIN32)
+#if defined(__APPLE__)
+  // macOS coalesces ordinary sleeps by up to a few milliseconds: spin longer.
+  const double ahead = 2.0;
+#else
   const double ahead = 0.7;
+#endif
   const double now = now_ms();
   if (target_ms - now > ahead) {
     const double ms = target_ms - now - ahead;
     timespec ts{time_t(ms / 1000.0), long(std::fmod(ms, 1000.0) * 1e6)};
+#if defined(__APPLE__)
+    while (nanosleep(&ts, &ts) == -1 && errno == EINTR) {
+    }
+#else
     while (clock_nanosleep(CLOCK_MONOTONIC, 0, &ts, &ts) == EINTR) {
     }
+#endif
   }
   while (now_ms() < target_ms) std::this_thread::yield();
 }
@@ -7415,6 +7740,259 @@ void vblank_thread_main() {
 // The game's own frame rate: its 60 Hz step (the guest vblank, from the host clock).
 double game_rate_hz() { return 60.0; }
 
+// Follow the screen's refreshes (VblankClock's thread, started when first wanted).
+void refresh_follow() {
+#if defined(_WIN32)
+  std::call_once(g_vblank.started, [] { std::thread(vblank_thread_main).detach(); });
+  g_vblank.wanted.store(true, std::memory_order_relaxed);
+#endif
+}
+
+// The screen's followed refreshes (VblankClock): a refresh's time and the period, false until steady
+// (or off Windows, or a variable-refresh screen).
+bool refresh_grid(double* phase, double* period) {
+#if defined(_WIN32)
+  *period = g_vblank.period.load(std::memory_order_relaxed);
+  *phase = g_vblank.phase.load(std::memory_order_relaxed);
+  return *period > 0 && *phase > 0;
+#else
+  (void)phase;
+  (void)period;
+  return false;
+#endif
+}
+
+// outrun_present_on_refreshes (game frames only on a screen that isn't a whole multiple of 60 Hz): each
+// game frame presented a set time before one of the screen's refreshes, through the present thread.
+struct RefreshPace {
+  double lead = 0;       // from a frame's moment to its GPU work done (in 0.5 ms steps)
+  double submit = 0;     // the game thread's submit, from the frame's moment (smoothed)
+  // Direct3D 12: the lead follows each frame's GPU work end (its timestamp) from its moment: up at once (by 2 ms
+  // at most a frame) when one would have ended within 1 ms of its refresh, down every 2 s towards the most the
+  // last 2 s needed. (Vulkan: no timestamps here; from the smoothed submit and GPU time.)
+  bool timed = false;
+  double margin = 3.0;   // (the margin last used)
+  double recent_hi = 0;  // (the most the lead needed in the last 2 s)
+  uint32_t recent_n = 0;
+  uint64_t raised = 0;
+  double slot_moment[kFrames] = {};  // (each frame slot's last paced frame's moment)
+  bool sticky_late = false;
+  double sticky_at = 0;  // (a frame near the choice of two refreshes: the last choice, kept for 1 s)
+  uint64_t frames = 0, close = 0, late = 0;
+} g_rp;
+
+// Whether outrun_present_on_refreshes applies now (Frame Rate 60 or a 60 Hz Display Refresh Rate).
+bool refresh_pace_wanted() {
+#if defined(_WIN32)
+  // (Direct3D 12 only: Vulkan's pictures come back through system memory and are copied on the present thread,
+  // whose timing varies more than the choice this makes; measured no better there.)
+  if (!REXCVAR_GET(outrun_present_on_refreshes) || !g.out.presenter || g_vulkan) return false;
+  // (Tearing: presents aren't held for a refresh at all. Off: V-Sync off, or tearing asked for.)
+  if (rex::cvar::GetFlagByName("vsync") != "true" || rex::cvar::GetFlagByName("outrun_present_allow_tearing") == "true")
+    return false;
+  const double hz = display_refresh_hz();
+  if (hz < 30.0) return false;
+  const double r = hz / game_rate_hz();
+  // (60, 120, 180, 240 Hz, and 59 or 119 as Windows may list a 59.94 Hz mode: as before)
+  return !(std::lround(r) >= 1 && std::fabs(r - std::round(r)) < 0.025 * std::round(r));
+#else
+  return false;
+#endif
+}
+
+// A paced frame's GPU work ended `s` ms after its moment (Direct3D 12 timestamps; game thread).
+void refresh_pace_note_end(double s) {
+  RefreshPace& R = g_rp;
+  R.timed = true;
+  const double need = std::max(1.0, s - R.margin + 1.0);
+  R.recent_hi = std::max(R.recent_hi, need);
+  if (need > R.lead) {
+    R.lead = std::min(std::ceil(need * 2.0) / 2.0, R.lead + 2.0);
+    ++R.raised;
+  }
+  if (++R.recent_n >= 120) {
+    const double target = std::ceil(R.recent_hi * 2.0) / 2.0;
+    if (target < R.lead - 0.75)  // (half the way, 1 ms at least)
+      R.lead = std::max(target, R.lead - std::max(1.0, std::round(R.lead - target) / 2.0));
+    R.recent_hi = 0;
+    R.recent_n = 0;
+  }
+}
+
+// The time to present a game frame whose moment (guest vblank) is `moment`, submitted at `submitted`.
+double refresh_pace_time(double moment, double submitted) {
+  const double now = now_ms();
+  double phase = 0, period = 0;
+  if (!refresh_grid(&phase, &period)) return now;
+  RefreshPace& R = g_rp;
+  const double cvar = REXCVAR_GET(gpu_native_refresh_margin_ms);
+  const double margin = std::min(cvar > 0 ? cvar : std::clamp(period * 0.3, 1.5, 4.0), period * 0.6);
+  const double anchor = phase - margin;
+  // The lead: from the frame's moment to its GPU work done, less the margin but 1 ms (presented before its GPU
+  // work is done, a picture is shown once it is); in 0.5 ms steps, so which refresh a frame gets doesn't wobble.
+  R.margin = margin;
+  const double sub = submitted - moment;
+  if (sub >= 0 && sub < 20.0) R.submit = R.submit > 0 ? R.submit + (sub - R.submit) * 0.05 : sub;
+  if (!R.timed) {  // (until GPU end times come, and on Vulkan)
+    const double want = std::clamp(R.submit + g_interp.real_gpu_ms + 0.5 + (g_vulkan ? 2.0 : 0.0), 1.0, period);
+    if (R.lead <= 0 || std::fabs(want - R.lead) > 0.75) R.lead = std::round(want * 2.0) / 2.0;
+  }
+  const double to = moment + R.lead;
+  const double G = anchor + std::round((to - anchor) / period) * period;  // (the grid time nearest `to`)
+  const double s = to - G;
+  constexpr double kEps = 0.4;  // (ms either side of a grid time: either refresh would do)
+  bool late;
+  if (s < -kEps) {
+    late = false;
+  } else if (s > kEps) {
+    late = true;
+  } else {
+    ++R.close;
+    late = now - R.sticky_at < 1000.0 ? R.sticky_late : s > 0;
+    R.sticky_late = late;
+    R.sticky_at = now;
+  }
+  ++R.frames;
+  const double at = late ? G + period : G;
+  if (at < now) ++R.late;
+  return at;
+}
+
+// gpu_native_refresh_log: where presents land between the screen's refreshes. Each frame is taken as
+// shown on the first refresh after it was ready: presented and its GPU work done (Direct3D 12: the frame's
+// end timestamp), plus 0.2 ms for the presenter's copy; a frame's hold is the refreshes until the next one's.
+// With n frames over a span, held evenly, any w frames in a row hold floor(w x ratio) or ceil(w x ratio) refreshes (ratio = the
+// refreshes a game frame); a run of 2-6 frames outside that is an uneven hold (the stutter).
+struct RefreshLog {
+  std::mutex mutex;
+  double last_line = 0, last_summary = 0;
+  double last_edge = 0;  // (the refresh the last present was shown on)
+  uint32_t holds[8] = {};
+  uint32_t nholds = 0;
+  // Frames waiting for their present time and GPU end (Direct3D 12: its end timestamp), by g_rseq.
+  struct Frame { uint64_t seq = 0; double t = 0, gpu = 0, moment = 0; } ring[64];
+  uint64_t next = 0, latest = 0;
+  // per second, and per summary
+  uint32_t s_n = 0, s_close = 0, s_uneven = 0, s_pending = 0;
+  uint64_t n = 0, close = 0, uneven = 0, pending = 0, hist[10] = {};
+  double to_edge_lo = 1e9, to_edge_sum = 0, shown_sum = 0;  // (shown: from the frame's moment)
+  uint64_t shown_n = 0;
+} g_rlog;
+
+// One frame, in order (under g_rlog.mutex): presented at `t`, ready to show at `ready`.
+void refresh_account(double t, double ready, bool gpu_pending, double phase, double period, double moment) {
+  RefreshLog& L = g_rlog;
+  const double k = std::ceil((ready - phase) / period);
+  const double edge_at = phase + k * period;
+  const double to_edge = edge_at - ready;  // (0..period: how long before the refresh it was ready)
+  const double ratio = 1000.0 / game_rate_hz() / period;  // (refreshes a game frame: only game frames are counted)
+  bool uneven = false;
+  const int64_t hold = L.last_edge > 0 ? int64_t(std::llround((edge_at - L.last_edge) / period)) : -1;
+  if (hold >= 0 && hold < 16) {
+    for (uint32_t i = 7; i > 0; --i) L.holds[i] = L.holds[i - 1];
+    L.holds[0] = uint32_t(hold);
+    L.nholds = std::min(L.nholds + 1, 8u);
+    uint32_t sum = 0;
+    for (uint32_t w = 1; w <= std::min(L.nholds, 6u); ++w) {
+      sum += L.holds[w - 1];
+      if (w >= 2 && (sum < uint32_t(std::floor(w * ratio + 1e-6)) || sum > uint32_t(std::ceil(w * ratio - 1e-6)))) uneven = true;
+    }
+    if (L.holds[0] == 0) uneven = true;  // (two frames on one refresh: the first never shown)
+  } else {
+    L.nholds = 0;
+  }
+  L.last_edge = edge_at;
+  const bool close = to_edge < 1.0;
+  ++L.n;
+  ++L.s_n;
+  L.close += close;
+  L.s_close += close;
+  L.uneven += uneven;
+  L.s_uneven += uneven;
+  L.pending += gpu_pending;
+  L.s_pending += gpu_pending;
+  ++L.hist[std::clamp(int(to_edge / period * 10.0), 0, 9)];
+  L.to_edge_lo = std::min(L.to_edge_lo, to_edge);
+  L.to_edge_sum += to_edge;
+  if (moment > 0 && edge_at - moment < 100.0) {
+    L.shown_sum += edge_at - moment;
+    ++L.shown_n;
+  }
+  if (L.last_line <= 0) L.last_line = L.last_summary = t;
+  if (t - L.last_line >= 1000.0) {
+    REXKRNL_INFO("ORNATIVE refresh log: {} presents, {} ready within 1 ms of a refresh, {} uneven holds, {} GPU work not "
+                 "done at the present ({}; screen {:.3f} Hz)",
+                 L.s_n, L.s_close, L.s_uneven, L.s_pending,
+                 g_refresh_pace_on ? "presented before refreshes" : "presented at once", 1000.0 / period);
+    L.s_n = L.s_close = L.s_uneven = L.s_pending = 0;
+    L.last_line = t;
+  }
+  if (t - L.last_summary >= 1000.0 * std::max(1, REXCVAR_GET(gpu_native_refresh_log)) && L.n) {
+    std::string h;
+    for (uint32_t i = 0; i < 10; ++i) h += fmt::format("{}{:.1f}", i ? " " : "", 100.0 * double(L.hist[i]) / double(L.n));
+    REXKRNL_INFO("ORNATIVE refresh summary: {} presents over {:.0f} s; ready before the refresh: {:.2f} ms on average, "
+                 "{:.2f} at least, {:.1f}% within 1 ms; uneven holds {} ({:.2f}%); GPU not done {:.1f}%; shown {:.2f} ms "
+                 "after the frame's moment on average; per tenth of a refresh before it (%): {}; pacing {} (lead "
+                 "{:.1f} ms, raised {} times, {} of {} frames near two refreshes, {} late)",
+                 L.n, (t - L.last_summary) / 1000.0, L.to_edge_sum / double(L.n), L.to_edge_lo,
+                 100.0 * double(L.close) / double(L.n), L.uneven, 100.0 * double(L.uneven) / double(L.n),
+                 100.0 * double(L.pending) / double(L.n), L.shown_n ? L.shown_sum / double(L.shown_n) : 0.0, h,
+                 g_refresh_pace_on ? "on" : "off", g_rp.lead, g_rp.raised, g_rp.close, g_rp.frames, g_rp.late);
+    L.n = L.close = L.uneven = L.pending = 0;
+    for (auto& v : L.hist) v = 0;
+    L.to_edge_lo = 1e9;
+    L.to_edge_sum = L.shown_sum = 0;
+    L.shown_n = 0;
+    L.last_summary = t;
+    g_rp.close = g_rp.frames = g_rp.late = g_rp.raised = 0;
+  }
+}
+
+// Frames whose present time and GPU end are both known, in order (under g_rlog.mutex). A frame never
+// presented (dropped) or never timed is passed over once 32 later ones have come.
+void refresh_flush() {
+  RefreshLog& L = g_rlog;
+  double phase = 0, period = 0;
+  if (!refresh_grid(&phase, &period)) return;
+#if OUTRUN_D3D12
+  const bool gpu_known = !g_vulkan && g.timestamps;
+#else
+  const bool gpu_known = false;
+#endif
+  while (L.next && L.next <= L.latest) {
+    RefreshLog::Frame& r = L.ring[L.next % 64];
+    if (r.seq == L.next && r.t > 0 && (r.gpu > 0 || !gpu_known)) {
+      const double ready = std::max(r.t, r.gpu) + 0.2;
+      refresh_account(r.t, ready, r.gpu > r.t, phase, period, r.moment);
+    } else if (L.latest - L.next < 32) {
+      break;
+    }
+    ++L.next;
+  }
+}
+RefreshLog::Frame& refresh_frame(uint64_t seq) {
+  RefreshLog& L = g_rlog;
+  RefreshLog::Frame& r = L.ring[seq % 64];
+  if (r.seq != seq) r = {seq, 0, 0};
+  if (!L.next) L.next = seq;
+  L.latest = std::max(L.latest, seq);
+  return r;
+}
+void refresh_note_present(uint64_t seq, double t, double moment) {
+  refresh_follow();  // (followed for the log)
+  std::lock_guard<std::mutex> lock(g_rlog.mutex);
+  RefreshLog::Frame& r = refresh_frame(seq);
+  r.t = t;
+  r.moment = moment;
+  refresh_flush();
+}
+void refresh_note_gpu(uint64_t seq, double gpu_end) {
+  if (!seq || gpu_end <= 0) return;
+  std::lock_guard<std::mutex> lock(g_rlog.mutex);
+  refresh_frame(seq).gpu = gpu_end;
+  refresh_flush();
+}
+
 // Most pictures a game frame: gpu_native_interp_max_pictures (8: 480 a second); Vulkan 2 (each
 // picture comes back through system memory, native_vk_output.h, and needs a staging slot).
 uint32_t interp_most_pictures() {
@@ -7450,7 +8028,8 @@ uint32_t interp_mode() {
     const double rate = std::min(display ? refresh : double(setting), game * most);
     if (rate < game * 1.1) {  // (a 60 Hz screen at Display Refresh Rate: nothing to add)
 #if defined(_WIN32)
-      g_vblank.wanted.store(false, std::memory_order_relaxed);
+      // (Still followed for outrun_present_on_refreshes or its log: a 62 Hz screen, say.)
+      g_vblank.wanted.store(refresh_pace_wanted() || REXCVAR_GET(gpu_native_refresh_log) > 0, std::memory_order_relaxed);
 #endif
       return 1;
     }
@@ -8383,6 +8962,7 @@ void present_frame() {
     g.prof_active = false;
   }
   if (have_image) {
+    g_rslot_seq[g.slot] = ++g_rseq;  // (gpu_native_refresh_log: this frame, and its slot's end timestamp)
     pace_present();
     // (The Xenos vsync worker keeps reporting vblanks to the presenter's pacing,
     // unlike GoldenEye's port, which had to report them from here.)
@@ -8448,9 +9028,14 @@ void present_frame() {
           present_at(pic.at, pic.k, moment, pic.real, float(g_interp.lead_ms), pic.fill ? pic.due : 0.0);
           last_k = pic.k;
         }
+      } else if (staged && g_refresh_pace_on) {  // (outrun_present_on_refreshes: before a refresh)
+        const double m = frame_moment();
+        g_rp.slot_moment[g.slot] = m;
+        g_interp.last_scheduled = std::max(refresh_pace_time(m, p2), g_interp.last_scheduled + 0.05);
+        present_at(g_interp.last_scheduled, real_k, m, true, -1, 0, g_rseq);
       } else if (staged) {
         g_interp.last_scheduled = std::max(now_ms(), g_interp.last_scheduled + 0.05);
-        present_at(g_interp.last_scheduled, real_k);
+        present_at(g_interp.last_scheduled, real_k, 0, true, -1, 0, g_rseq);
       }
       g.out.next = (last_k + 1) % g.out.count;
       if (g_vk_async) {  // (a picture left out above: its fence to the dropped ones)
@@ -8463,6 +9048,8 @@ void present_frame() {
       }
     } else {
 #if OUTRUN_D3D12
+      if (REXCVAR_GET(gpu_native_refresh_log) > 0)
+        refresh_note_present(g_rseq, now_ms(), frame_moment());
       present_to_presenter(g.out.next);
 #endif
       g.out.next = (g.out.next + 1) % g.out.ring;  // (3, at 60 as before Frame Rate)
@@ -8532,6 +9119,21 @@ void present_frame() {
       g_rec.real = g.cmd;
       g.cmd = &g_rec;
     }
+    // Game frames only on a screen that isn't a whole multiple of 60 Hz: outrun_present_on_refreshes.
+    const bool pace = !rec && refresh_pace_wanted();
+    if (pace || REXCVAR_GET(gpu_native_refresh_log) > 0) refresh_follow();
+    double phase = 0, period = 0;
+    const bool on = pace && refresh_grid(&phase, &period);
+    if (on != g_refresh_pace_on)
+      REXKRNL_INFO("ORNATIVE frame rate: game frames {} (screen {:.2f} Hz)",
+                   on ? fmt::format("each presented {:.1f} ms before one of the screen's refreshes",
+                                    std::min(REXCVAR_GET(gpu_native_refresh_margin_ms) > 0
+                                                 ? REXCVAR_GET(gpu_native_refresh_margin_ms)
+                                                 : std::clamp(period * 0.3, 1.5, 4.0),
+                                             period * 0.6))
+                      : std::string("presented as soon as ready"),
+                   on ? 1000.0 / period : display_refresh_hz());
+    g_refresh_pace_on = on;
   }
   g.fence = g.fences[g.slot].get();
   const bool finished = g.pending[g.slot];
@@ -8555,6 +9157,7 @@ void present_frame() {
     g_interp.timed[g.slot] = 0;
   }
   if (finished || !g.pending[g.slot]) harvest_queries(g.slot);
+  if (!g.pending[g.slot]) refl_harvest_time(g.slot);
   g.present_ms[0] = p1 - p0; g.present_ms[1] = p3 - p2; g.present_ms[2] = p4 - p3; g.present_ms[3] = now_ms() - p4;
   g.const_used = 0;
   g.const_dedup.clear();
@@ -8567,6 +9170,11 @@ void present_frame() {
     const double ms = ts[1] > ts[0] ? double(ts[1] - ts[0]) / 1e6 : 0.0;
     if (ms > 0 && ms < 50.0) g_interp.real_gpu_ms += (ms - g_interp.real_gpu_ms) * 0.05;
     if (ms > 0 && g_interp.on) interp_note_need(ts[1], g_interp.due_real[g.slot]);
+    if (ms > 0 && REXCVAR_GET(gpu_native_refresh_log) > 0) refresh_note_gpu(g_rslot_seq[g.slot], gpu_ns_to_ms(ts[1]));
+    if (const double m = g_rp.slot_moment[g.slot]; ms > 0 && m > 0 && !g_vulkan) {  // (outrun_present_on_refreshes' lead)
+      if (const double end = gpu_ns_to_ms(ts[1]); end > 0 && end - m > -5.0 && end - m < 50.0) refresh_pace_note_end(end - m);
+    }
+    g_rp.slot_moment[g.slot] = 0;
     g_interp.due_real[g.slot] = 0;
     if (const double began = gpu_ns_to_ms(ts[0]); ms > 0 && began > 0 && g_interp.submitted[g.slot] > 0)
       g_interp.start_delay.add(began - g_interp.submitted[g.slot]);
@@ -8594,6 +9202,7 @@ void present_frame() {
     return true;
   });
   std::erase_if(g.retired_sets, [](const auto& r) { return r.frame + kFrames <= g.frames; });
+  std::erase_if(g_refl.retired, [](const auto& r) { return r.frame + kFrames <= g.frames; });
   std::erase_if(g.retired, [](const auto& r) {
     if (r.frame + kFrames > g.frames) return false;
     r.pool->free_lists[r.alloc.size_class].push_back(r.alloc);
@@ -8970,7 +9579,14 @@ constexpr char kRestorePixelShader[] = R"(
 Texture2D<float4> src : register(t0);
 float main(float4 pos : SV_Position) : SV_Depth {
   const int x = int(pos.x), y = int(pos.y);
-  const int xs = (x % 80) < 40 ? x + 40 : x - 40;
+  int xs = (x % 80) < 40 ? x + 40 : x - 40;
+  // A frame whose width is not whole 80-sample tiles (ultrawide 1720: 21.5 tiles): the first half of
+  // its last tile row has its words past the surface, where nothing was drawn (on the 360 the pitch
+  // runs on to the tile's end). It takes the depth 40 samples to its left (words at x - 80), not
+  // 0, which put a "near" strip down the frame's right edge (the sun's rays stopped 40 px short).
+  uint w, h;
+  src.GetDimensions(w, h);
+  if (xs >= int(w)) xs = max(x - 80, 0);
   const uint4 b = uint4(round(saturate(src.Load(int3(xs, y, 0))) * 255.0));
   return float(b.g | (b.b << 8) | (b.a << 16)) / 16777215.0;
 }
@@ -9069,6 +9685,345 @@ void apply_pending_restore() {
   NTRACE("  depth {:08X} rebuilt from colour {:08X} (EDRAM {:03X})", g.guest_depth, rt, g32(g.guest_depth + 28) & 0xFFF);
 }
 
+// --- Car reflections: the pass (docs/REFLECTIONS.md) -----------------------------------------
+// One face of the reflection, from the colour target it was drawn in into the mipmapped cube
+// (Reflections High / Ultra): each 16x16 group takes a 64x64 tile; each thread copies a 4x4 block
+// to level 0 and averages it into levels 1 (2x2) and 2 (1x1); the group then averages its 16x16
+// level-2 texels into levels 3-6 in shared memory, and leaves the tile's average in `tiles` for
+// the tail pass. A box filter, as mipmap chains usually are.
+constexpr char kReflFaceShader[] = R"(
+struct Params { uint face; uint pad0; uint pad1; uint pad2; };
+[[vk::push_constant]] ConstantBuffer<Params> g_params : register(b0);
+Texture2D<float4> src : register(t0);
+[[vk::image_format("rgba8")]] RWTexture2DArray<float4> m0 : register(u1);
+[[vk::image_format("rgba8")]] RWTexture2DArray<float4> m1 : register(u2);
+[[vk::image_format("rgba8")]] RWTexture2DArray<float4> m2 : register(u3);
+[[vk::image_format("rgba8")]] RWTexture2DArray<float4> m3 : register(u4);
+[[vk::image_format("rgba8")]] RWTexture2DArray<float4> m4 : register(u5);
+[[vk::image_format("rgba8")]] RWTexture2DArray<float4> m5 : register(u6);
+[[vk::image_format("rgba8")]] RWTexture2DArray<float4> m6 : register(u7);
+RWStructuredBuffer<float4> tiles : register(u8);
+groupshared float4 s_px[16][16];
+#define REDUCE(N, DST) { \
+  float4 r = 0; \
+  const bool on = tid.x < N && tid.y < N; \
+  if (on) r = 0.25 * (s_px[tid.y * 2][tid.x * 2] + s_px[tid.y * 2][tid.x * 2 + 1] + \
+                      s_px[tid.y * 2 + 1][tid.x * 2] + s_px[tid.y * 2 + 1][tid.x * 2 + 1]); \
+  GroupMemoryBarrierWithGroupSync(); \
+  if (on) { s_px[tid.y][tid.x] = r; DST[uint3(gid.xy * N + tid.xy, f)] = r; } \
+  GroupMemoryBarrierWithGroupSync(); }
+[numthreads(16, 16, 1)] void main(uint3 gid : SV_GroupID, uint3 tid : SV_GroupThreadID) {
+  const uint f = g_params.face;
+  const uint2 p = gid.xy * 64 + tid.xy * 4;
+  float4 c[4][4];
+  [unroll] for (uint y = 0; y < 4; ++y)
+    [unroll] for (uint x = 0; x < 4; ++x) {
+      c[y][x] = src.Load(int3(p + uint2(x, y), 0));
+      m0[uint3(p + uint2(x, y), f)] = c[y][x];
+    }
+  float4 v = 0;
+  [unroll] for (uint by = 0; by < 2; ++by)
+    [unroll] for (uint bx = 0; bx < 2; ++bx) {
+      const float4 q = 0.25 * (c[by * 2][bx * 2] + c[by * 2][bx * 2 + 1] + c[by * 2 + 1][bx * 2] + c[by * 2 + 1][bx * 2 + 1]);
+      m1[uint3(p / 2 + uint2(bx, by), f)] = q;
+      v += 0.25 * q;
+    }
+  m2[uint3(p / 4, f)] = v;
+  s_px[tid.y][tid.x] = v;
+  GroupMemoryBarrierWithGroupSync();
+  REDUCE(8, m3)
+  REDUCE(4, m4)
+  REDUCE(2, m5)
+  REDUCE(1, m6)
+  if (tid.x == 0 && tid.y == 0) tiles[f * 4096 + gid.y * 64 + gid.x] = s_px[0][0];
+}
+)";
+
+// The rest of a face's chain, one group: from the face pass's tile averages (n x n, n = face / 64,
+// at most 64) to 1x1; level sizes halve and round down, as the texture's own. t1.. are levels 7..
+// (count of them; the slots past the last hold the last again and are never written).
+constexpr char kReflTailShader[] = R"(
+struct Params { uint face; uint n; uint count; uint pad; };
+[[vk::push_constant]] ConstantBuffer<Params> g_params : register(b0);
+Texture2D<float4> src : register(t0);
+[[vk::image_format("rgba8")]] RWTexture2DArray<float4> t1 : register(u1);
+[[vk::image_format("rgba8")]] RWTexture2DArray<float4> t2 : register(u2);
+[[vk::image_format("rgba8")]] RWTexture2DArray<float4> t3 : register(u3);
+[[vk::image_format("rgba8")]] RWTexture2DArray<float4> t4 : register(u4);
+[[vk::image_format("rgba8")]] RWTexture2DArray<float4> t5 : register(u5);
+[[vk::image_format("rgba8")]] RWTexture2DArray<float4> t6 : register(u6);
+[[vk::image_format("rgba8")]] RWTexture2DArray<float4> t7 : register(u7);
+RWStructuredBuffer<float4> tiles : register(u8);
+groupshared float4 s_px[32][32];
+void put(uint k, uint3 p, float4 v) {
+  switch (k) {
+    case 1: t2[p] = v; break;
+    case 2: t3[p] = v; break;
+    case 3: t4[p] = v; break;
+    case 4: t5[p] = v; break;
+    default: t6[p] = v; break;
+  }
+}
+[numthreads(16, 16, 1)] void main(uint3 tid : SV_GroupThreadID) {
+  const uint f = g_params.face, n = g_params.n, base = g_params.face * 4096;
+  const uint s = max(n / 2, 1u);
+  [unroll] for (uint by = 0; by < 2; ++by)
+    [unroll] for (uint bx = 0; bx < 2; ++bx) {
+      const uint2 o = tid.xy * 2 + uint2(bx, by);
+      if (o.x < s && o.y < s) {
+        const uint2 a = min(o * 2, n - 1), b = min(o * 2 + 1, n - 1);
+        const float4 q = 0.25 * (tiles[base + a.y * 64 + a.x] + tiles[base + a.y * 64 + b.x] +
+                                 tiles[base + b.y * 64 + a.x] + tiles[base + b.y * 64 + b.x]);
+        t1[uint3(o, f)] = q;
+        s_px[o.y][o.x] = q;
+      }
+    }
+  GroupMemoryBarrierWithGroupSync();
+  uint prev = s;
+  for (uint k = 1; k < g_params.count; ++k) {
+    const uint m = max(prev / 2, 1u);
+    const bool on = tid.x < m && tid.y < m;
+    float4 r = 0;
+    if (on) {
+      const uint2 a = min(tid.xy * 2, prev - 1), b = min(tid.xy * 2 + 1, prev - 1);
+      r = 0.25 * (s_px[a.y][a.x] + s_px[a.y][b.x] + s_px[b.y][a.x] + s_px[b.y][b.x]);
+    }
+    GroupMemoryBarrierWithGroupSync();
+    if (on) { s_px[tid.y][tid.x] = r; put(k, uint3(tid.xy, f), r); }
+    GroupMemoryBarrierWithGroupSync();
+    prev = m;
+  }
+}
+)";
+
+// (Filled in place: the builder's description points into its own range list.)
+void refl_set_builder(RenderDescriptorSetBuilder& sb) {
+  sb.begin();
+  sb.addTexture(0);
+  for (uint32_t i = 1; i <= kReflFaceLevels; ++i) sb.addReadWriteTexture(i);
+  sb.addReadWriteStructuredBuffer(1 + kReflFaceLevels);
+  sb.end();
+}
+
+bool ensure_refl_pass() {
+  if (g_refl.pipe) return true;
+  if (g_refl.failed) return false;
+  g_refl.failed = true;  // until it is up
+  std::vector<uint8_t> code;
+  std::string errors;
+  if (!outrun::native_shaders::CompileDxil(kReflFaceShader, L"cs_6_0", code, errors)) {
+    REXKRNL_WARN("ORNATIVE reflection face shader: {}", errors.substr(0, 300));
+    return false;
+  }
+  g_refl.tiles = g.device->createBuffer(RenderBufferDesc::DefaultBuffer(
+      6 * 4096 * 16, RenderBufferFlag::STORAGE | RenderBufferFlag::UNORDERED_ACCESS));
+  if (!g_refl.tiles) {
+    REXKRNL_WARN("ORNATIVE reflection face pass: no tile buffer (Reflections High / Ultra drawn without mipmaps)");
+    return false;
+  }
+  RenderDescriptorSetBuilder sb;
+  refl_set_builder(sb);
+  RenderPipelineLayoutBuilder lb;
+  lb.begin();
+  lb.addPushConstant(0, 0, 16, RenderShaderStageFlag::COMPUTE);
+  lb.addDescriptorSet(sb);
+  lb.end();
+  g_refl.layout = lb.create(g.device.get());
+  const RenderShaderFormat format = g_vulkan ? RenderShaderFormat::SPIRV : RenderShaderFormat::DXIL;
+  g_refl.shader = g.device->createShader(code.data(), code.size(), "main", format);
+  g_refl.pipe = g.device->createComputePipeline(
+      RenderComputePipelineDesc(g_refl.layout.get(), g_refl.shader.get(), 16, 16, 1));
+  if (!g_refl.pipe) {
+    REXKRNL_WARN("ORNATIVE reflection face pass: no pipeline (Reflections High / Ultra drawn without mipmaps)");
+    return false;
+  }
+  code.clear();
+  if (outrun::native_shaders::CompileDxil(kReflTailShader, L"cs_6_0", code, errors)) {
+    g_refl.tail_shader = g.device->createShader(code.data(), code.size(), "main", format);
+    g_refl.tail_pipe = g.device->createComputePipeline(
+        RenderComputePipelineDesc(g_refl.layout.get(), g_refl.tail_shader.get(), 16, 16, 1));
+  } else {
+    REXKRNL_WARN("ORNATIVE reflection tail shader: {}", errors.substr(0, 300));
+  }
+  if (!g_refl.tail_pipe)
+    REXKRNL_WARN("ORNATIVE reflection tail pass: none (the mipmaps stop at 1/64 of the face)");
+  g_refl.failed = false;
+  return true;
+}
+
+// Mip levels of a mipmapped reflection cube with faces `face` (a multiple of 64): the whole chain
+// to 1x1 (bit_width: 1024 -> 11), or the face pass's seven without the tail pass.
+uint32_t refl_mip_levels(uint32_t face) {
+  return g_refl.tail_pipe ? std::min<uint32_t>(std::bit_width(face), kReflFaceLevels + kReflTailLevels)
+                          : kReflFaceLevels;
+}
+
+// Face `face` of the mipmapped cube r, from src (the face's colour target, r.w x r.h).
+void refl_write_face(ResolvedTexture& r, RenderTexture* src, uint32_t face) {
+  const bool tail = r.levels > kReflFaceLevels && g_refl.tail_pipe;
+  if (!r.refl_set || r.refl_src != src || r.refl_src_made != g_refl.targets_made) {
+    static const RenderBufferStructuredView kTiles(16);
+    RenderDescriptorSetBuilder sb;
+    refl_set_builder(sb);
+    if (r.refl_set) g.retired_sets.push_back({g.frames, std::move(r.refl_set)});
+    if (r.refl_tail_set) g.retired_sets.push_back({g.frames, std::move(r.refl_tail_set)});
+    r.refl_set = sb.create(g.device.get());
+    r.refl_set->setTexture(0, src, RenderTextureLayout::SHADER_READ);
+    for (uint32_t l = 0; l < kReflFaceLevels; ++l)
+      r.refl_set->setTexture(1 + l, r.texture.get(), RenderTextureLayout::GENERAL, r.level_views[l].get());
+    r.refl_set->setBuffer(1 + kReflFaceLevels, g_refl.tiles.get(), 0, &kTiles);
+    if (tail) {
+      r.refl_tail_set = sb.create(g.device.get());
+      r.refl_tail_set->setTexture(0, src, RenderTextureLayout::SHADER_READ);
+      for (uint32_t k = 0; k < kReflFaceLevels; ++k) {
+        const uint32_t l = std::min(kReflFaceLevels + k, r.levels - 1);
+        r.refl_tail_set->setTexture(1 + k, r.texture.get(), RenderTextureLayout::GENERAL, r.level_views[l].get());
+      }
+      r.refl_tail_set->setBuffer(1 + kReflFaceLevels, g_refl.tiles.get(), 0, &kTiles);
+    }
+    r.refl_src = src;
+    r.refl_src_made = g_refl.targets_made;
+  }
+  // (The tile buffer: the face pass writes this face's part, the tail pass reads it; the barrier
+  // also orders it after the last pass's reads.)
+  const RenderBufferBarrier tiles_rw(g_refl.tiles.get(), RenderBufferAccess::READ | RenderBufferAccess::WRITE);
+  g.cmd->barriers(RenderBarrierStage::COMPUTE, {tiles_rw},
+                  {RenderTextureBarrier(src, RenderTextureLayout::SHADER_READ),
+                   RenderTextureBarrier(r.texture.get(), RenderTextureLayout::GENERAL)});
+  g.cmd->setComputePipelineLayout(g_refl.layout.get());
+  g.cmd->setPipeline(g_refl.pipe.get());
+  g.cmd->setComputeDescriptorSet(r.refl_set.get(), 0);
+  const uint32_t params[4] = {face, 0, 0, 0};
+  g.cmd->setComputePushConstants(0, params, 0, sizeof(params));
+  g.cmd->dispatch(r.w / 64, r.h / 64, 1);
+  if (tail && r.refl_tail_set) {
+    g.cmd->barriers(RenderBarrierStage::COMPUTE, tiles_rw);
+    g.cmd->setPipeline(g_refl.tail_pipe.get());
+    g.cmd->setComputeDescriptorSet(r.refl_tail_set.get(), 0);
+    const uint32_t tail_params[4] = {face, r.w / 64, r.levels - kReflFaceLevels, 0};
+    g.cmd->setComputePushConstants(0, tail_params, 0, sizeof(tail_params));
+    g.cmd->dispatch(1, 1, 1);
+  }
+  g.cmd->barriers(RenderBarrierStage::GRAPHICS, RenderTextureBarrier(r.texture.get(), RenderTextureLayout::SHADER_READ));
+}
+
+// sub_820F1688 begins: what this pass draws (face size, mipmaps, which faces), and its start time.
+void refl_begin_pass() {
+  g_refl.in_pass = true;
+  g_refl.face_index = 0;
+  g_refl.timing_now = false;
+  g_refl.cube = g32(kReflObject + 4);
+  g_refl.depth = g32(kReflObject + 16);
+  g_refl.rt = g32(kReflObject + 20);
+  const bool known = g_refl.cube && g_refl.rt && g_refl.depth && ((g32(g_refl.cube + 48) >> 9) & 3) == 3;
+  if (!known) {
+    static bool logged = false;
+    if (!logged) {
+      logged = true;
+      REXKRNL_WARN("ORNATIVE reflections: no cube map at {:08X} (cube {:08X} rt {:08X} depth {:08X}): drawn as the game's",
+                   kReflObject, g_refl.cube, g_refl.rt, g_refl.depth);
+    }
+    g_refl.custom = false;
+    g_refl.host_levels = 1;
+    g_refl.draw_mask = 0x3F;
+    return;
+  }
+  g_refl.cube_base = g32(g_refl.cube + 32) & 0xFFFFF000u;
+  g_refl.guest = (g32(g_refl.cube + 36) & 0x1FFF) + 1;
+  const uint32_t original = std::min(g_scene_w, g_refl.guest * g_scene_scale);  // (as native_resolve_copy sizes it)
+  const int32_t preset = std::clamp(REXCVAR_GET(outrun_reflections), 0, 2);
+  const int32_t size = REXCVAR_GET(gpu_native_reflection_size);
+  uint32_t face = original;
+  if (size > 0)
+    face = std::clamp<uint32_t>((uint32_t(size) + 32) / 64 * 64, 64, 4096);
+  else if (preset > 0)
+    face = std::max(original, std::min(original * (preset == 1 ? 2u : 4u), kReflMaxFace));
+  const int32_t mips = REXCVAR_GET(gpu_native_reflection_mips);
+  bool want_mips = mips == 1 || (mips == -1 && preset > 0);
+  if (want_mips && (face % 64 || !ensure_refl_pass())) want_mips = false;
+  bool custom = face != original || want_mips;
+  if (custom && msaa_for(g_refl.rt, g_refl.depth).sampleCount != RenderSampleCount::COUNT_1) {
+    static bool logged = false;
+    if (!logged) {
+      logged = true;
+      REXKRNL_WARN("ORNATIVE reflections: the face target is multisampled: drawn as the game's");
+    }
+    custom = false;
+    face = original;
+    want_mips = false;
+  }
+  const uint32_t levels = want_mips ? refl_mip_levels(face) : 1;
+  g_refl.custom = custom;
+  g_refl.face = face;
+  g_refl.levels = levels;
+  if (face != g_refl.last_face || levels != g_refl.last_levels) {
+    static constexpr const char* kNames[] = {"Original", "High", "Ultra"};
+    REXKRNL_INFO("ORNATIVE reflections: {}{}: {}x{} faces, {} level{} (the game's {}x{}, Render Scale {}); "
+                 "cube {:08X} target {:08X} depth {:08X}",
+                 kNames[preset], size > 0 || mips != -1 ? " (test size/mips)" : "", face, face, levels,
+                 levels == 1 ? "" : "s", g_refl.guest, g_refl.guest, g_scene_scale, g_refl.cube, g_refl.rt,
+                 g_refl.depth);
+    g_refl.last_face = face;
+    g_refl.last_levels = levels;
+  }
+  // Experimental: some faces a frame (outrun_reflection_update), the rest kept from before. All six
+  // while the host cube is new or another size, while Frame Rate records (its in-between pictures
+  // replay the frame's draws, faces included), or after the faces came out of order.
+  const auto it = g.resolved.find(g_refl.cube);
+  const bool kept = it != g.resolved.end() && it->second.texture && it->second.cube && it->second.w == face &&
+                    it->second.levels == levels;
+  const int32_t per = std::clamp(REXCVAR_GET(outrun_reflection_update), 1, 6);
+  if (per >= 6 || !kept || g_interp.on || g_refl.face_mismatch) {
+    g_refl.draw_mask = 0x3F;
+  } else {
+    uint32_t mask = 0;
+    for (int32_t i = 0; i < per; ++i) mask |= 1u << ((g_refl.cursor + uint32_t(i)) % 6);
+    g_refl.cursor = (g_refl.cursor + uint32_t(per)) % 6;
+    g_refl.draw_mask = mask;
+  }
+  ++g_refl.passes;
+  // GPU time (Direct3D 12 timestamps, as the frame's).
+  if (REXCVAR_GET(gpu_native_reflection_stats) > 0 && !g_vulkan) {
+    if (!g_refl.times) g_refl.times = g.device->createQueryPool(2 * kFrames);
+    begin_frame();
+    if (g_refl.times && g.recording) {
+      g.cmd->writeTimestamp(g_refl.times.get(), g.slot * 2);
+      g_refl.flushes_at_begin = g.flushes;
+      g_refl.timing_now = true;
+    }
+  }
+}
+
+void refl_end_pass() {
+  g_refl.in_pass = false;
+  if (g_refl.timing_now && g_refl.face_index > 0 && g.recording && g.flushes == g_refl.flushes_at_begin) {
+    g.cmd->writeTimestamp(g_refl.times.get(), g.slot * 2 + 1);
+    g_refl.timed[g.slot] = true;
+  }
+  g_refl.timing_now = false;
+}
+
+// After waiting for frame slot s's fence: the reflection pass's GPU time, if it was timed.
+void refl_harvest_time(uint32_t s) {
+  if (!g_refl.timed[s] || !g_refl.times) return;
+  g_refl.timed[s] = false;
+  g_refl.times->queryResults();
+  const uint64_t* ts = g_refl.times->getResults() + s * 2;  // nanoseconds
+  if (ts[1] <= ts[0] || ts[1] - ts[0] > 100000000ull) return;
+  const double ms = double(ts[1] - ts[0]) / 1e6;
+  g_refl.ms_sum += ms;
+  g_refl.ms_max = std::max(g_refl.ms_max, ms);
+  const int32_t every = REXCVAR_GET(gpu_native_reflection_stats);
+  if (++g_refl.ms_n >= uint32_t(std::max(every, 1))) {
+    REXKRNL_INFO("ORNATIVE reflection pass gpu time: {:.3f} ms (max {:.3f}) over {} frames, {}x{} faces, {} level{}, "
+                 "faces {:02X}",
+                 g_refl.ms_sum / g_refl.ms_n, g_refl.ms_max, g_refl.ms_n, g_refl.face, g_refl.face, g_refl.levels,
+                 g_refl.levels == 1 ? "" : "s", g_refl.draw_mask);
+    g_refl.ms_sum = g_refl.ms_max = 0;
+    g_refl.ms_n = 0;
+  }
+}
+
 // Resolve: the bound target's colour into a texture keyed by the guest
 // destination (depth: native_depth_resolve); the game resolves each EDRAM tile
 // separately, so repeats with no draws in between are skipped. Flags (XDK):
@@ -9096,6 +10051,20 @@ void native_resolve_copy(uint32_t dest, uint32_t flags, uint32_t src_rect, uint3
   const bool cube = ((g32(dest + 48) >> 9) & 3) == 3;
   face = cube ? std::min<uint32_t>(face, 5) : 0;
   if (dest == g.last_resolve_dest && face == g.last_resolve_face && !g.draws_since_resolve) return;
+  // The car reflection drawn larger or mipmapped (Reflections High / Ultra): a face of the whole
+  // target, which is a face's size.
+  bool refl = cube && g_refl.custom && dest == g_refl.cube && refl_scaled_target();
+  if (refl && (!g.bound_scene || g.scene_tw != g_refl.face || g.scene_th != g_refl.face ||
+               g.scene_msaa.sampleCount != RenderSampleCount::COUNT_1)) {
+    static bool logged = false;
+    if (!logged) {
+      logged = true;
+      REXKRNL_WARN("ORNATIVE reflections: face target {}x{} (scene {}), not {}x{}: resolved as the game's",
+                   g.scene_tw, g.scene_th, g.bound_scene, g_refl.face, g_refl.face);
+    }
+    refl = false;
+  }
+  const uint32_t levels = refl ? g_refl.levels : 1;
   if (g.bound_scene) apply_pending_clears();
   g.last_resolve_dest = dest;
   g.last_resolve_face = face;
@@ -9106,11 +10075,11 @@ void native_resolve_copy(uint32_t dest, uint32_t flags, uint32_t src_rect, uint3
   // full-size 2D destination is the whole target (predicated tiles: the first
   // resolve). A cube map is that size per face.
   const uint32_t d2 = g32(dest + 36);
-  const uint32_t dw = std::min(g_scene_w, ((d2 & 0x1FFF) + 1) * g_scene_scale);
-  const uint32_t dh = std::min(g_scene_h, (((d2 >> 13) & 0x1FFF) + 1) * g_scene_scale);
+  const uint32_t dw = refl ? g_refl.face : std::min(g_scene_w, ((d2 & 0x1FFF) + 1) * g_scene_scale);
+  const uint32_t dh = refl ? g_refl.face : std::min(g_scene_h, (((d2 >> 13) & 0x1FFF) + 1) * g_scene_scale);
   const bool full = !cube && dw == g_scene_w && dh == g_scene_h;
   uint32_t sx = 0, sy = 0, w = dw, h = dh, dx = 0, dy = 0;
-  if (!full) {
+  if (!full && !refl) {
     if (dest_point) {
       dx = std::min(uint32_t(std::max(0, int32_t(g32(dest_point)))) * g_scene_scale, dw - 1);
       dy = std::min(uint32_t(std::max(0, int32_t(g32(dest_point + 4)))) * g_scene_scale, dh - 1);
@@ -9138,13 +10107,40 @@ void native_resolve_copy(uint32_t dest, uint32_t flags, uint32_t src_rect, uint3
       g_interp.written.push_back({r.texture.get(), r.w, r.h});
     }
   } note_written{r};
-  if (r.texture && r.span == 0 && (r.w != dw || r.h != dh || r.cube != cube) && !g.depth_sets.count(dest)) {
-    g.retired_textures.push_back({g.frames, std::move(r.texture), 0});
+  if (r.texture && r.span == 0 && (r.w != dw || r.h != dh || r.cube != cube || r.levels != levels) &&
+      !g.depth_sets.count(dest)) {
+    if (!r.level_views.empty()) {  // a mipmapped reflection cube: its views and set go with it
+      Reflections::Retired old{g.frames, std::move(r.texture), std::move(r.level_views), std::move(r.refl_set),
+                               std::move(r.refl_tail_set)};
+      old.views.push_back(std::move(r.view));
+      g_refl.retired.push_back(std::move(old));
+      r.level_views.clear();
+      r.refl_src = nullptr;
+    } else {
+      g.retired_textures.push_back({g.frames, std::move(r.texture), 0});
+    }
     r.swizzled.clear();
     r.view.reset();
   }
   if (!r.texture) {
-    if (cube) {
+    if (cube && levels > 1) {  // the reflection, mipmapped: written by refl_write_face (R8G8B8A8: typed stores)
+      constexpr RenderFormat kFormat = RenderFormat::R8G8B8A8_UNORM;
+      r.texture = g.device->createTexture(RenderTextureDesc::Texture(RenderTextureDimension::TEXTURE_2D, dw, dh, 1,
+                                                                     levels, 6, kFormat,
+                                                                     RenderTextureFlag::CUBE | kStorageFlags));
+      RenderTextureViewDesc vd = RenderTextureViewDesc::TextureCube(kFormat);
+      vd.arraySize = 6;
+      vd.mipLevels = levels;
+      r.view = r.texture->createTextureView(vd);
+      for (uint32_t l = 0; l < levels; ++l) {
+        RenderTextureViewDesc lv = RenderTextureViewDesc::Texture2D(kFormat);
+        lv.mipSlice = l;
+        lv.mipLevels = 1;
+        lv.arrayIndex = 0;
+        lv.arraySize = 6;
+        r.level_views.push_back(r.texture->createTextureView(lv));
+      }
+    } else if (cube) {
       r.texture = g.device->createTexture(RenderTextureDesc::Texture(RenderTextureDimension::TEXTURE_2D, dw, dh, 1, 1, 6,
                                                                      kSceneFormat, RenderTextureFlag::CUBE));
       RenderTextureViewDesc vd = RenderTextureViewDesc::TextureCube(kSceneFormat);
@@ -9157,12 +10153,15 @@ void native_resolve_copy(uint32_t dest, uint32_t flags, uint32_t src_rect, uint3
     r.cube = cube;
     r.w = dw;
     r.h = dh;
+    r.levels = levels;
+    if (cube && dest == g_refl.cube) g_refl.host_levels = levels;
     if (!r.slot) r.slot = alloc_texture_slot();
     g.textures->setTexture(r.slot, r.texture.get(), RenderTextureLayout::SHADER_READ, r.view.get());
     const uint32_t d1 = g32(dest + 32), d2 = g32(dest + 36);
     if (const uint32_t base = d1 & 0xFFFFF000u) g.resolved_base[base] = dest;
-    REXKRNL_INFO("ORNATIVE resolve destination {:08X}: memory {:08X}, {}x{}{}", dest, d1 & 0xFFFFF000u, (d2 & 0x1FFF) + 1,
-                 ((d2 >> 13) & 0x1FFF) + 1, cube ? " cube" : "");
+    REXKRNL_INFO("ORNATIVE resolve destination {:08X}: memory {:08X}, {}x{}{}{}", dest, d1 & 0xFFFFF000u, (d2 & 0x1FFF) + 1,
+                 ((d2 >> 13) & 0x1FFF) + 1, cube ? " cube" : "",
+                 refl ? fmt::format(" (reflection: {}x{}, {} levels)", dw, dh, levels) : std::string());
     if (recording_trace()) dump_trace_ring("new resolve destination");
   }
   RenderTexture* src = g.bound_scene ? g.scene_color : g.bound_color;
@@ -9173,7 +10172,9 @@ void native_resolve_copy(uint32_t dest, uint32_t flags, uint32_t src_rect, uint3
                    dest, w, h, sx, sy, g.bound_scene ? "scene" : "target", dx, dy, face, g.guest_rt, g.guest_depth,
                    g.frames + 1, g.draws);
   }
-  if (full) {
+  if (refl && levels > 1) {
+    refl_write_face(r, src, face);
+  } else if (full) {
     if (g.bound_scene) {
       copy_scene_to(r.texture.get());
     } else {
@@ -9235,6 +10236,16 @@ void native_resolve_copy(uint32_t dest, uint32_t flags, uint32_t src_rect, uint3
 // not with Clear (GoldenEye also called Clear, so its port ignored these).
 void native_resolve(uint32_t dest, uint32_t flags, uint32_t src_rect, uint32_t dest_point, uint32_t face,
                     uint32_t clear_color, double clear_z) {
+  // The car reflection's faces, in order (sub_820F1688's loop): one this pass keeps from before
+  // (outrun_reflection_update) is skipped, as its draws and clears were.
+  if (g_refl.in_pass && dest == g_refl.cube && !(flags & 0x4)) {
+    const uint32_t i = g_refl.face_index++;
+    if (i < 6 && face != i && !g_refl.face_mismatch) {
+      g_refl.face_mismatch = true;
+      REXKRNL_WARN("ORNATIVE reflections: resolve {} of the pass was face {}: every face drawn each frame", i, face);
+    }
+    if (i < 6 && !((g_refl.draw_mask >> i) & 1)) return;
+  }
   native_resolve_copy(dest, flags, src_rect, dest_point, face);
   if (!(flags & 0x300) || !ensure_device()) return;
   // No clear colour given: D3D clears with its constant vector at 0x82001830
@@ -9636,6 +10647,21 @@ extern "C" REX_FUNC(sub_82286760) {
     sub_822825F0(ctx, base);
     ctx = saved;
   }
+  if (NATIVE_ON() && REXCVAR_GET(gpu_native_draw_stacks) && tracing()) {
+    // Test (vehicle LOD research): the guest call stack of each indexed draw in the traced frames,
+    // with its vertex buffer and texture 0, to find which game code draws which model.
+    char line[400];
+    int n = std::snprintf(line, sizeof(line), "draw-stack vb=%08X tex0=%08X idx=%u lr=%08X", g_streams[0].vb,
+                          g_textures[0], ctx.r7.u32, uint32_t(ctx.lr));
+    uint32_t sp = ctx.r1.u32;
+    for (int depth = 0; depth < 14 && sp >= 0x70000000u && sp < 0x80000000u && (sp & 0xFFFF) && n < int(sizeof(line)) - 12; ++depth) {
+      const uint32_t next = g32(sp);
+      if (next <= sp || next >= 0x80000000u || next - sp > 0x8000 || (next & ~0xFFFFu) != (sp & ~0xFFFFu)) break;
+      n += std::snprintf(line + n, sizeof(line) - n, " %08X", g32(next - 8));
+      sp = next;
+    }
+    REXLOG_INFO("{}", line);
+  }
   if (NATIVE_ON()) {
     const uint32_t dev = ctx.r3.u32, prim = ctx.r4.u32, count = ctx.r7.u32, start = ctx.r6.u32;
     const int32_t base_vertex = ctx.r5.s32;
@@ -9692,6 +10718,10 @@ extern "C" REX_FUNC(sub_822862D0) {
 
 // D3DDevice_Clear(pDevice, Count, pRects, Flags, Color, Z, Stencil).
 extern "C" REX_FUNC(sub_82298178) {
+  if (NATIVE_ON() && refl_skipped_face()) {  // (a reflection face kept from before)
+    __imp__sub_82298178(ctx, base);
+    return;
+  }
   if (NATIVE_ON() && ensure_device()) {
     begin_frame();
     bind_target();
@@ -9745,6 +10775,14 @@ extern "C" REX_FUNC(sub_822989A0) {
   __imp__sub_822989A0(ctx, base);
 }
 
+// The car reflection's pass (docs/REFLECTIONS.md): six faces drawn and resolved into the cube.
+extern "C" REX_FUNC(sub_820F1688) {
+  const bool on = NATIVE_ON() && ensure_device();
+  if (on) refl_begin_pass();
+  __imp__sub_820F1688(ctx, base);
+  if (on) refl_end_pass();
+}
+
 // D3DDevice_SetRenderTarget / SetDepthStencilSurface: traced only (one scene target for now).
 extern "C" REX_FUNC(sub_822852A8) {
   if (NATIVE_ON() && tracing()) {
@@ -9784,7 +10822,11 @@ RENDERDOC_API_1_0_1* renderdoc_api() {
     auto get = reinterpret_cast<pRENDERDOC_GetAPI>(GetProcAddress(m, "RENDERDOC_GetAPI"));
 #else
     // Only when RenderDoc injected itself (never load the system's copy).
+    #if defined(__APPLE__)
+    void* m = dlopen("librenderdoc.dylib", RTLD_NOW | RTLD_NOLOAD);
+#else
     void* m = dlopen("librenderdoc.so", RTLD_NOW | RTLD_NOLOAD);
+#endif
     if (!m) return nullptr;
     auto get = reinterpret_cast<pRENDERDOC_GetAPI>(dlsym(m, "RENDERDOC_GetAPI"));
 #endif

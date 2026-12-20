@@ -7,10 +7,18 @@
 // SteamOS, Linux) or with Steam's SteamDeck=1. There Direct3D 12 runs through
 // vkd3d-proton on top of Vulkan; GoldenEye's native renderer drew 16x16
 // stale/black tiles that way on AMD RDNA 4 (its issue #25, fixed in its commit
-// 7c5e79b), while Vulkan goes straight to the driver. On Windows "auto" stays
-// the GPU plugin's own rule, as shipped in 0.9.0: Direct3D 12 on NVIDIA,
-// Vulkan otherwise (rexgpu-xenos AutomaticBackend). A player's own choice
-// ("d3d12" or "vulkan") always wins. The classic Xenos renderer is left alone.
+// 7c5e79b), while Vulkan goes straight to the driver. On Windows "auto" is
+// Direct3D 12 on NVIDIA and Intel, Vulkan otherwise: the GPU plugin's own rule
+// (rexgpu-xenos AutomaticBackend, as shipped in 0.9.0: NVIDIA Direct3D 12,
+// others Vulkan), plus Intel on Direct3D 12. Intel's Vulkan driver gave a
+// blank window on an Iris Xe with an older driver (issue #12: the presenter
+// could not submit its command buffers, then could not make a swapchain),
+// while Intel's Direct3D 12 drivers are the well-trodden path. The GPU looked
+// at is the one the game will use: d3d12_adapter if set (gpu_preference.h
+// sets it on multi-GPU PCs), else Windows' high-performance adapter, else the
+// first hardware adapter; so an Intel + NVIDIA laptop stays on NVIDIA and an
+// Intel + AMD one on AMD (Vulkan). A player's own choice ("d3d12" or
+// "vulkan") always wins. The classic Xenos renderer is left alone.
 //
 // The gpu cvar belongs to rexgpu-xenos.dll, which ReXApp loads only after
 // OnPreSetup, so until then it cannot be read or set (its config value waits
@@ -26,7 +34,8 @@
 // "auto" is Vulkan when a Plume Vulkan device can be made (checked once at
 // start, only there), otherwise the plugin's rule as before (Plume then falls
 // back to classic). A player's own "d3d12" still wins. The build is read with
-// RtlGetVersion: GetVersionEx answers by the manifest.
+// RtlGetVersion: GetVersionEx answers by the manifest. This also holds for
+// Intel there: the Vulkan check comes first.
 #include <cstdint>
 #include <cstdlib>
 #include <cwchar>
@@ -50,7 +59,12 @@ struct Choice {
   bool old_windows = false;        // build below kPlumeD3D12MinBuild: no Plume Direct3D 12
   bool vulkan_checked = false;     // old_windows and auto: a Plume Vulkan device was tried
   bool vulkan_ok = false;          // ... and could be made
+  uint32_t vendor_id = 0;          // PCI vendor of the GPU the game will use (0: not looked at / unknown)
+  bool intel_d3d12 = false;        // auto on an Intel GPU: Direct3D 12 (issue #12)
 };
+
+inline constexpr uint32_t kVendorNvidia = 0x10DE;
+inline constexpr uint32_t kVendorIntel = 0x8086;
 
 // ID3D12Device8 (Plume's Direct3D 12 device) arrived with Windows 10 version 2004.
 inline constexpr uint32_t kPlumeD3D12MinBuild = 19041;
@@ -109,9 +123,10 @@ inline bool NeedsVulkanCheck(const std::string& requested, bool native, bool win
 
 // The rule, without the environment (tested in tests/graphics_api_test.cpp).
 // windows_build: RtlGetVersion's (0 = unknown, treated as new); vulkan_ok: the
-// result of the Plume Vulkan check (only read where NeedsVulkanCheck is true).
+// result of the Plume Vulkan check (only read where NeedsVulkanCheck is true);
+// vendor_id: PCI vendor of the GPU the game will use (0 = unknown).
 inline Choice Resolve(const std::string& requested, bool native, bool wine, bool steam_deck,
-                      uint32_t windows_build = 0, bool vulkan_ok = false) {
+                      uint32_t windows_build = 0, bool vulkan_ok = false, uint32_t vendor_id = 0) {
   Choice c;
   c.requested = requested;
   c.native = native;
@@ -119,6 +134,7 @@ inline Choice Resolve(const std::string& requested, bool native, bool wine, bool
   c.steam_deck = steam_deck;
   c.chosen = requested == "d3d12" || requested == "vulkan";
   c.windows_build = windows_build;
+  c.vendor_id = vendor_id;
 #if !defined(_WIN32)
   c.resolved = "vulkan";  // the only API of the native Linux build
   return c;
@@ -129,7 +145,10 @@ inline Choice Resolve(const std::string& requested, bool native, bool wine, bool
   if (!native || c.chosen) c.resolved = requested;
   else if (wine || steam_deck) c.resolved = "vulkan";
   else if (c.vulkan_checked) c.resolved = c.vulkan_ok ? "vulkan" : "auto";
-  else c.resolved = "auto";
+  else if (vendor_id == kVendorIntel) {
+    c.resolved = "d3d12";
+    c.intel_d3d12 = true;
+  } else c.resolved = "auto";
   return c;
 }
 
@@ -139,7 +158,11 @@ inline bool RegisterGpuPluginCvars() {
   // librexgpu-xenos.so sits beside the executable ($ORIGIN rpath).
   wchar_t exe[MAX_PATH] = {};
   if (!GetModuleFileNameW(nullptr, exe, MAX_PATH)) return false;
+#if defined(__APPLE__)
+  const auto plugin = std::filesystem::path(exe).parent_path() / "librexgpu-xenos.dylib";
+#else
   const auto plugin = std::filesystem::path(exe).parent_path() / "librexgpu-xenos.so";
+#endif
   return dlopen(plugin.c_str(), RTLD_NOW | RTLD_GLOBAL) != nullptr;
 #else
   wchar_t exe[MAX_PATH] = {};
@@ -155,14 +178,21 @@ inline bool RegisterGpuPluginCvars() {
 // Set by OnPreSetup, read by the Settings menu and the player log header.
 inline Choice g_choice;
 
-// "Vulkan (auto: Wine/Proton)", "Direct3D 12 (auto)", "Vulkan (chosen)", ...
+// The API that runs under the plugin's own rule (resolved "auto"): Direct3D 12 on
+// NVIDIA, Vulkan otherwise; empty when the GPU's vendor was not looked at.
+inline std::string PluginAutoApi(const Choice& c) {
+  if (c.vendor_id == 0) return {};
+  return c.vendor_id == kVendorNvidia ? "Direct3D 12" : "Vulkan";
+}
+
+// "Vulkan (auto: Wine/Proton)", "Direct3D 12 (auto: Intel)", "Vulkan (chosen)", ...
 inline std::string Describe(const Choice& c) {
   if (!c.native) return "classic renderer, gpu = " + (c.requested.empty() ? std::string("?") : c.requested);
   if (c.resolved == "auto") {
     if (c.vulkan_checked)
       return "auto (NVIDIA Direct3D 12, otherwise Vulkan; Windows build " + std::to_string(c.windows_build) +
              " has no Plume Direct3D 12 and no Plume Vulkan device could be made, so Plume may fall back to classic)";
-    return "auto (NVIDIA Direct3D 12, otherwise Vulkan)";
+    return "auto (NVIDIA and Intel Direct3D 12, otherwise Vulkan)";
   }
   std::string s = c.resolved == "vulkan" ? "Vulkan" : "Direct3D 12";
 #if !defined(_WIN32)
@@ -178,6 +208,7 @@ inline std::string Describe(const Choice& c) {
   if (c.wine && c.steam_deck) return s + " (auto: Wine/Proton, Steam Deck)";
   if (c.wine) return s + " (auto: Wine/Proton)";
   if (c.steam_deck) return s + " (auto: Steam Deck)";
+  if (c.intel_d3d12) return s + " (auto: Intel)";
   return s + " (auto)";
 }
 

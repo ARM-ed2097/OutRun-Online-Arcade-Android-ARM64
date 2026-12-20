@@ -16,6 +16,31 @@ inline constexpr uint32_t kUpdateText = 0xFE504318, kUpdateDescription = 0xFE504
 // and open the launcher's setup screen (update_prompt.cpp ShowSetup).
 inline constexpr uint32_t kSetupSetting = 1101;
 inline constexpr uint32_t kSetupText = 0xFE50431A, kSetupDescription = 0xFE50431E;
+// Button Mapping sends this id; pc_menu.cpp opens its box (bindings_prompt.cpp).
+inline constexpr uint32_t kBindingsSetting = 1102;
+inline constexpr uint32_t kBindingsText = 0xFE504402, kBindingsDescription = 0xFE504403;
+// The Display card (its rows: the window and picture settings).
+inline constexpr uint32_t kDisplayText = 0xFE504400, kDisplayDescription = 0xFE504401;
+// The Graphics card's heading and description.
+inline constexpr uint32_t kGraphicsText = 0xFE504316, kGraphicsDescription = 0xFE504317;
+// Window Resolution's four sizes (1280 x 720 ... 3840 x 2160); pc_menu.cpp writes the game
+// frame's width in their place when it is not 16:9 (ultrawide.cpp).
+inline constexpr uint32_t kWindowSizeTexts = 0xFE50430B;
+// Aspect Ratio's choices past 16:9 and 4:3, and HUD Position (pause menu Settings).
+inline constexpr uint32_t kAspectAuto = 0xFE504350, kAspect1610 = 0xFE504351, kAspect219 = 0xFE504352,
+                          kAspect329 = 0xFE504353, kHudPosition = 0xFE504354, kHudEdges = 0xFE504355,
+                          kHudCentred = 0xFE504356;
+// Reflections (pause menu Settings): Original and High are the texts above; Ultra is new.
+inline constexpr uint32_t kReflections = 0xFE504357, kReflUltra = 0xFE504358;
+// V-Sync (Graphics card; Off and On are the texts above).
+inline constexpr uint32_t kVsyncText = 0xFE504359;
+// Button Prompts and Controller Icons (pad_icons.h), in the pause menu's Settings after its rows. Their own
+// setter ids, outside the SettingsValues rows (pc_menu.cpp answers them), and texts.
+inline constexpr uint32_t kButtonPromptsSetting = 1111, kControllerIconsSetting = 1112;
+inline constexpr uint32_t kButtonPromptsText = 0xFE504480, kPromptsAutomatic = 0xFE504481,
+                          kPromptsKeyboard = 0xFE504482, kPromptsController = 0xFE504483,
+                          kControllerIconsText = 0xFE504484, kIconsXbox360 = 0xFE504485, kIconsXbox = 0xFE504486,
+                          kIconsPlayStation = 0xFE504487, kIconsNintendo = 0xFE504488, kIconsSteamDeck = 0xFE504489;
 struct Text { uint32_t id; std::string_view value; };
 // Port-owned IDs, checked against the original English text table by the research test.
 inline constexpr Text kTexts[] = {
@@ -31,10 +56,21 @@ inline constexpr Text kTexts[] = {
     {0xFE504311, "Sharpen"}, {0xFE504312, "FSR"},
     {0xFE504313, "Aspect Ratio (restart)"},
     {0xFE504314, "16:9"}, {0xFE504315, "4:3"},
-    {0xFE504316, "Graphics"},
-    {0xFE504317, "Display, resolution, rendering, filtering and anti-aliasing."},
+    {kAspectAuto, "Auto"}, {kAspect1610, "16:10"}, {kAspect219, "21:9"}, {kAspect329, "32:9"},
+    {kHudPosition, "HUD Position"}, {kHudEdges, "Screen Edges"}, {kHudCentred, "Centered 16:9"},
+    {kReflections, "Reflections"}, {kReflUltra, "Ultra"}, {kVsyncText, "V-Sync"},
+    {kGraphicsText, "Graphics"},
+    {kGraphicsDescription, "Adjust the render scale, filtering, anti-aliasing, reflections, HUD and V-Sync."},
+    {kDisplayText, "Display"},
+    {kDisplayDescription, "Adjust the display mode, window size, aspect ratio, frame rate and picture."},
+    {kBindingsText, "Button Mapping"},
+    {kBindingsDescription, "Choose the keys and controller buttons for each driving action."},
+    {kButtonPromptsText, "Button Prompts"}, {kPromptsAutomatic, "Automatic"},
+    {kPromptsKeyboard, "Keyboard and Mouse"}, {kPromptsController, "Controller"},
+    {kControllerIconsText, "Controller Icons"}, {kIconsXbox360, "Xbox 360"}, {kIconsXbox, "Xbox"},
+    {kIconsPlayStation, "PlayStation"}, {kIconsNintendo, "Nintendo"}, {kIconsSteamDeck, "Steam Deck"},
     {0xFE504330, "Texture Filtering"}, {0xFE504331, "4x"}, {0xFE504332, "8x"}, {0xFE504333, "16x"},
-    {0xFE504334, "Anti-aliasing"}, {0xFE504335, "Vivid Colors"}, {0xFE504336, "Low"},
+    {0xFE504334, "Anti-Aliasing"}, {0xFE504335, "Vivid Colors"}, {0xFE504336, "Low"},
     {0xFE504337, "High"}, {0xFE504338, "Contrast"}, {0xFE504339, "Normal"},
     {0xFE50433D, "HUD"}, {0xFE50433E, "Original"}, {0xFE50433F, "Sharp"}, {0xFE504340, "HD"},
     {0xFE504341, "FPS (experimental)"}, {0xFE504343, "60"}, {0xFE504344, "90"}, {0xFE504345, "120"},
@@ -45,11 +81,11 @@ inline constexpr Text kTexts[] = {
     // pc_menu.cpp adds this copy's version on another line.
     {kUpdateDescription, "See whether a newer version of the PC port is available."},
     {kSetupText, "Setup"},
-    {kSetupDescription, "Close the game and open the setup screen: game files, save folder, fullscreen and desktop shortcut."},
+    {kSetupDescription, "Close the game and open Setup: game files, save folder, language, fullscreen and shortcut."},
 };
-// Help & Options with a fifth card, Graphics, whose native rows are the PC
-// display settings (Settings keeps the game's own five rows), and a sixth,
-// Check for Updates, and a seventh, Setup.
+// Help & Options with the port's cards: Display and Graphics, whose native rows
+// are the PC settings (Settings keeps the game's own five rows, as on the Xbox
+// 360), Button Mapping, Check for Updates and Setup.
 struct OptionsScript {
   std::vector<uint8_t> bytes;
   // Where the patched script's shared row editor starts, and where native 47

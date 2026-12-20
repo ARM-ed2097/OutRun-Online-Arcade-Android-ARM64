@@ -2,6 +2,7 @@
 // The game-styled overlay pieces shared by the initials entry and the restart
 // prompt: heavy italic lettering with a dark edge, pad buttons and key caps.
 #include "ui_font.h"
+#include "pad_icons.h"
 #include <imgui.h>
 #include <algorithm>
 #include <cfloat>
@@ -29,10 +30,16 @@ class Bar {
     }
     return extent.x;
   }
-  // A round pad button: 'A', 'B', 'S' (START) or 'D' (the D-pad).
+  // A round pad button: 'A', 'B', 'X', 'Y', 'S' (START) or 'D' (the D-pad). For a PlayStation, Nintendo, Steam Deck
+  // or Xbox Series controller (Help & Options > Settings > Controller Icons, or the kind detected), Kenney's
+  // icon for the button in that place (pad_icons.h); the game's own style keeps these round buttons.
   float Button(float x, float y, char kind, bool draw) const {
     const float r = 13 * scale_;
     if (!draw) return 2 * r;
+    namespace pad = outrun::pad_icons;
+    const pad::Button button = kind == 'A' ? pad::kA : kind == 'B' ? pad::kB : kind == 'X' ? pad::kX
+                             : kind == 'Y' ? pad::kY : kind == 'S' ? pad::kStart : pad::kDVertical;
+    if (pad::DrawIcon(draw_, pad::PadStyle(), button, x + r, y, r * 1.12f)) return 2 * r;
     const ImVec2 c(x + r, y);
     if (kind == 'D') {
       const float arm = r * 0.95f, w = r * 0.42f, in = scale_;
@@ -45,6 +52,8 @@ class Bar {
     }
     const ImU32 fill = kind == 'A'   ? IM_COL32(70, 170, 40, 255)
                        : kind == 'B' ? IM_COL32(205, 35, 35, 255)
+                       : kind == 'X' ? IM_COL32(30, 100, 215, 255)
+                       : kind == 'Y' ? IM_COL32(235, 180, 20, 255)
                                      : IM_COL32(225, 228, 235, 255);
     draw_->AddCircleFilled(c, r, IM_COL32(10, 16, 40, 255));
     draw_->AddCircleFilled(c, r - 1.5f * scale_, fill);

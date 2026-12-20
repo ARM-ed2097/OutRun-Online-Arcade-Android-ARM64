@@ -5,14 +5,18 @@
 #include <string>
 
 namespace outrun::pc_menu {
-using SettingsValues = std::array<unsigned, 15>; // fullscreen, render scale index, FPS, output size, spatial filter;
-                                                // next launch: aspect, renderer (0 Plume, 1 Classic; read from older
+using SettingsValues = std::array<unsigned, 18>; // fullscreen, render scale index, FPS, output size, spatial filter;
+                                                // next launch: aspect (0 Auto, 1 4:3, 2 16:9, 3 16:10, 4 21:9,
+                                                // 5 32:9), renderer (0 Plume, 1 Classic; read from older
                                                 // files, never saved: outrun.toml's gpu_native), API (0 Direct3D 12, 1 Vulkan);
                                                 // texture filtering (off..16x), anti-aliasing (off, 2x, 4x, 8x),
                                                 // vivid colours, contrast, black level (choice indices);
                                                 // HUD (0 Original, 1 Sharp, 2 HD, 3 Off);
                                                 // Frame Rate (row: 60, 90, 120, 144, 165, 180, 240, Unlimited,
-                                                // Display Refresh Rate; pause menu)
+                                                // Display Refresh Rate; pause menu);
+                                                // HUD Position (0 screen edges, 1 centred 16:9; pause menu);
+                                                // Reflections (0 Original, 1 High, 2 Ultra; pause menu);
+                                                // V-Sync (0 Off, 1 On; the SDK's vsync cvar, live)
 // Values when a key is absent (older files): 4x filtering and anti-aliasing, normal contrast.
 SettingsValues DefaultSettings();
 // Frame Rate rows as outrun_frame_rate takes them (0 Unlimited, 1 the screen's refresh rate).
@@ -26,12 +30,24 @@ extern const char* const kContrast[3];
 extern const char* const kBlackLevel[3];
 // The nearest choice to a cvar's number.
 unsigned NearestChoice(const char* const choices[3], double value);
+// Help & Options > Settings (and the pause menu's Settings): Button Prompts (outrun_button_prompts: 0 Automatic, 1 Keyboard and Mouse,
+// 2 Controller) and Controller Icons (outrun_controller_icons: 0 Automatic, 1 Xbox 360, 2 Xbox, 3 PlayStation,
+// 4 Nintendo, 5 Steam Deck), pad_icons.h. Kept apart from SettingsValues (their own setter ids, pc_menu.cpp);
+// LoadSettings checks them (the cvars load from the file), SaveSettings writes the values set here, only when
+// not Automatic.
+struct PromptValues { unsigned prompts = 0, icons = 0; };
+void SetPromptValues(PromptValues values);
+PromptValues GetPromptValues();
 // A dedicated, validated TOML file; original outrun.toml is never rewritten.
 std::optional<SettingsValues> LoadSettings(const std::filesystem::path& path);
 // write_api: write the gpu line (Graphics API). It is written only once the
 // player has picked it, so "auto" (Vulkan under Wine/Proton, graphics_api.h)
 // stays in force until then. Files from this version say so in their first line.
 void SaveSettings(const std::filesystem::path& path, const SettingsValues& values, bool write_api = true);
+// Game language, as the SDK's user_language cvar (Xbox 360 language ids) takes it: 1 English (the
+// default, as before), 3 German, 4 French, 5 Spanish, 6 Italian: the languages the game's files hold
+// (other ids show English). Optional in pc-settings.toml; written by the Setup screen, kept by Accept.
+bool IsGameLanguage(const std::string& value);
 // How a saved file holds the Graphics API: no gpu line; a gpu line this
 // version wrote (the player's choice); or a gpu line from 0.9.0 or older, which
 // wrote it on every Accept (so "d3d12" there may just be the old default).

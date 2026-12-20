@@ -17,12 +17,17 @@
 // (resources/outrun_update.py) and starts the game again with the same options.
 // The Setup card has no Linux counterpart: it says how to import again.
 //
+// macOS: the check works the same way (curl), but there is no updater or
+// setup there yet: a newer version is only reported, and the Setup card says
+// it is not available on macOS yet. Nothing starts the Linux .sh launcher.
+//
 // The box is drawn like the restart prompt (restart_prompt.cpp): the game's
 // option popup frame, capsule rows with the orange highlight, heavy italic
 // lettering and the footer's key caps or pad buttons. While it shows, the
 // menus get no input (pointer::inputHeld), and it is held until the answering
 // press is released.
 #include "update_prompt.h"
+#include "posix_platform.h"
 #include "keyboard_prompt.h"
 #include "menu_footer.h"
 #include "menu_pointer.h"
@@ -114,6 +119,12 @@ void StartCheck() {
 // (restart_prompt.cpp). It stays in the game's process tree, so Steam still
 // counts the game as running. Setup (--manage) is Windows-only.
 bool StartLauncher(const wchar_t* argument, std::string& error) {
+#if defined(__APPLE__)
+  // macOS: no updater or setup yet (the box offers neither; this is a guard).
+  error = std::wstring(argument) == L"--update" ? "Updating from the game is not available on macOS yet"
+                                                 : "Setup is not available on macOS yet";
+  return false;
+#endif
   if (std::wstring(argument) != L"--update") {
     error = "Setup is part of the Windows version only. To import the game files again, start "
             "\"OutRun Online Arcade.sh\" --setup";
@@ -124,7 +135,7 @@ bool StartLauncher(const wchar_t* argument, std::string& error) {
     return false;
   }
   std::error_code ec;
-  const auto exe = std::filesystem::read_symlink("/proc/self/exe", ec);
+  const auto exe = outrun::posix::ExePath();
   const auto root = exe.parent_path().parent_path();
   const auto script = root / "OutRun Online Arcade.sh";
   if (ec || !std::filesystem::is_regular_file(script, ec)) {
@@ -137,10 +148,8 @@ bool StartLauncher(const wchar_t* argument, std::string& error) {
   }
   std::vector<std::string> args = {script.string(), "--update"};
   {
-    std::ifstream in("/proc/self/cmdline", std::ios::binary);
-    std::string arg;
-    for (bool first = true; std::getline(in, arg, char(0)); first = false)
-      if (!first) args.push_back(arg);
+    const auto command_line = outrun::posix::CommandLine();
+    for (size_t i = 1; i < command_line.size(); ++i) args.push_back(command_line[i]);
   }
   std::vector<char*> argv;
   for (auto& a : args) argv.push_back(a.data());
@@ -208,14 +217,22 @@ class Prompt final : public rex::ui::ImGuiDialog {
   // Rows of each answer, in order; the last is what Back does.
   static std::vector<const char*> Rows(Stage stage) {
     if (stage == Stage::Checking) return {};
-    if (stage == Stage::Available) return {"Update", "Cancel"};
+    if (stage == Stage::Available && kUpdateInGame) return {"Update", "Cancel"};
 #if defined(_WIN32)
     if (stage == Stage::Setup) return {"Open Setup", "Cancel"};
 #endif
     return {"OK"};
   }
 
-  // Linux: the Setup card only says how to import again (no setup window).
+  // macOS: a newer version is only reported (no updater there yet).
+  static constexpr bool kUpdateInGame =
+#if defined(__APPLE__)
+      false;
+#else
+      true;
+#endif
+
+  // Linux and macOS: the Setup card only says how to import again (no setup window).
   static constexpr bool kSetupWindow =
 #if defined(_WIN32)
       true;
@@ -230,7 +247,7 @@ class Prompt final : public rex::ui::ImGuiDialog {
   }
 
   void Decide(int row) {
-    if ((shown_ == Stage::Available || (kSetupWindow && shown_ == Stage::Setup)) && row == 0) {
+    if (((kUpdateInGame && shown_ == Stage::Available) || (kSetupWindow && shown_ == Stage::Setup)) && row == 0) {
       const bool setup = shown_ == Stage::Setup;
       REXLOG_INFO(setup ? "Setup: open setup chosen" : "Check for Updates: update chosen");
       if (!StartLauncher(setup ? L"--manage" : L"--update", launchError_)) {
@@ -375,15 +392,28 @@ class Prompt final : public rex::ui::ImGuiDialog {
         break;
       case Stage::Available:
         title = "Version " + latest + " is available. You have " OUTRUN_VERSION_TEXT ".";
+        if (!kUpdateInGame) {
+          detail = "Updating from the game is not available on macOS yet. Build the new version as docs/MACOS.md describes.";
+          break;
+        }
         detail = "Update closes the game, installs the new version and starts it again.\n"
                  "Your saves and settings are kept.";
         break;
       case Stage::QuitFirst:
         title = "Version " + latest + " is available. You have " OUTRUN_VERSION_TEXT ".";
+        if (!kUpdateInGame) {
+          detail = "Updating from the game is not available on macOS yet. Build the new version as docs/MACOS.md describes.";
+          break;
+        }
         detail = "Quit to the main menu first, then choose Check for Updates again.";
         break;
       case Stage::Setup:
         if (!kSetupWindow) {
+#if defined(__APPLE__)
+          title = "Setup is not available on macOS yet.";
+          detail = "To import the game files again, build OutRun.app again with tools/macos/make-app.sh (docs/MACOS.md).";
+          break;
+#endif
           title = "Setup is part of the Windows version.";
           detail = "To import the game files again, close the game and start \"OutRun Online Arcade.sh\" --setup.";
           break;
@@ -403,7 +433,7 @@ class Prompt final : public rex::ui::ImGuiDialog {
 
     // Game picture coordinates, letterboxed like the other overlays.
     const float gameW = outrun::pointer::fourByThree ? 960.f : 1280.f;
-    const float scale = std::min(io.DisplaySize.x / gameW, io.DisplaySize.y / 720.f);
+    const float scale = outrun::pointer::OverlayScale(io.DisplaySize.x, io.DisplaySize.y);
     if (scale <= 0) return;
     const ImVec2 origin((io.DisplaySize.x - gameW * scale) * .5f, (io.DisplaySize.y - 720 * scale) * .5f);
     auto at = [&](float x, float y) { return ImVec2(std::floor(origin.x + x * scale), std::floor(origin.y + y * scale)); };
@@ -483,7 +513,8 @@ class Prompt final : public rex::ui::ImGuiDialog {
     }
     // Footer, as the game's: back on the left (key or button first), select on
     // the right (not while checking: there is nothing to select).
-    const bool pad = outrun::pointer::controllerConnected.load() || !REXCVAR_GET(outrun_test_script).empty();
+    // Keys or the controller: Button Prompts, or the device used last (pad_icons.h).
+    const bool pad = !outrun::pad_icons::PromptsForKeyboard();
     const float fy = origin.y + (y1 - 30) * scale;
     float x = origin.x + (x0 + 22) * scale;
     x += (pad ? bar.Button(x, fy, 'B', true) : bar.Key(x, fy, "Esc", true)) + bar.Gap();

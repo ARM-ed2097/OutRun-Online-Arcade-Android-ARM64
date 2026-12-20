@@ -19,6 +19,9 @@ namespace outrun::native_vk {
 // Whether the SDK presenter runs on Vulkan; its GPU's name (Plume opens the same one).
 bool PresenterIsVulkan(std::string* device_name);
 
+// The API the SDK's graphics run on ("Vulkan" / "Direct3D 12"); nullptr before its provider exists.
+const char* PresenterApi();
+
 // The output pass's settings (as the Direct3D 12 pass's push constants).
 struct OutputSettings {
   uint32_t mode = 0;  // 8 gamma ramp, 16 colour adjustment, 32 footer highlight

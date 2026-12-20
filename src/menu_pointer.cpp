@@ -206,11 +206,9 @@ uint32_t Input(uint32_t vm,uint8_t* base,uint32_t original) {
     if(count>=2 && count<=11 && current>=0 && current<count) {
       if(auto action=scroll(true))return action;
       // Shared native popup changes its origin with the number of rows it
-      // shows, at most nine: the PC Settings list holds eleven, and the two
-      // after Render Scale are never drawn. Verified against the nine shown
-      // Settings rows and the two-row Audio pane.
+      // shows, at most nine (menu_pointer_geometry.h, measured per pane).
       const int shown=std::min(count,kShownRows);
-      const int firstTop=264-16*shown,footerTop=firstTop+48*shown;
+      const int firstTop=OptionsPopupFirstTop(shown),footerTop=firstTop+48*shown;
       const std::vector<FooterButton> footer{PopupCancel(float(footerTop)),PopupAccept(float(footerTop))};
       Publish(footer);
       if(original){plan={};Clear();return original;}

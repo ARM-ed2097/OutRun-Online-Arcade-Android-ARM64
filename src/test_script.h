@@ -7,7 +7,8 @@
 // Script: comma-separated "<seconds>:<button>" taps (150 ms),
 // "<seconds>+:<button>" holds from then on and "<from>-<to>:<button>" holds
 // between two times, timed from the first poll.
-// Buttons: start a b x y up down left right rt lt. "<seconds>:@<x>/<y>" moves
+// Buttons: start a b x y up down left right rt lt lb rb back dleft dright lsleft
+// lsright rsup rsdown rsleft rsright, and key=<name> (a keyboard key, SDK name). "<seconds>:@<x>/<y>" moves
 // the menu pointer once to that point of the 1280x720 canvas, as a mouse
 // hover there would (menu_pointer.cpp), without touching the desktop cursor;
 // the overlays see it as the mouse (pointer::testCursor). "<seconds>:!<x>/<y>"
@@ -31,6 +32,8 @@
 #include <vector>
 #include <rex/cvar.h>
 #include <rex/input/input.h>
+#include <rex/ui/keybinds.h>
+#include <array>
 #include "menu_pointer.h"
 
 REXCVAR_DECLARE(std::string, outrun_test_script);
@@ -48,6 +51,10 @@ extern std::atomic<double> g_test_stage_seconds;
 
 namespace outrun::test_script {
 inline std::atomic<bool> markRequested{false};  // (read by player_log.cpp)
+// Keys held by the script's "key=<name>" steps (SDK key names, as outrun.toml's
+// keybind_*): input_bindings.cpp counts them as pressed, so Button Mapping's
+// race keys and key capture can be tested without sending keys to the desktop.
+inline std::array<std::atomic<bool>, 256> testKeys{};
 struct Step {
   double at;
   double until;  // end of the press; infinite for "+" holds
@@ -82,6 +89,9 @@ inline void (*shotHandler)(const std::string& name) = nullptr;
 // "open=<box>" (open=updates: Help & Options > Check for Updates' box), for the
 // update tests: set by update_prompt.cpp.
 inline void (*openHandler)(const std::string& name) = nullptr;
+// "name=<text>" types <text> into the open Multiplayer Options name box and
+// presses Accept (the pad cannot type): set by multiplayer_options.cpp.
+inline void (*nameHandler)(const std::string& text) = nullptr;
 
 // outrun_test_input_file: new lines appended to the file become steps timed
 // from when they are read (checked every 100 ms), for scripts driven live
@@ -136,14 +146,27 @@ inline bool Read(rex::input::X_INPUT_STATE* state) {
   *state = {};
   state->packet_number = ++packet;
   uint16_t buttons = 0;
+  std::array<bool, 256> keys{};
   for (size_t i = 0; i < steps.size(); ++i) {
     const Step& s = steps[i];
     if (s.button.rfind("shot=", 0) == 0) {
       if (!moved[i] && now >= s.at) { moved[i] = true; if (shotHandler) shotHandler(s.button.substr(5)); }
       continue;
     }
+    if (s.button.rfind("hover=", 0) == 0) {  // hover=XxY: the mouse moved to canvas point X,Y (1280x720)
+      if (!moved[i] && now >= s.at) {
+        moved[i] = true;
+        float x = 0, y = 0;
+        if (std::sscanf(s.button.c_str() + 6, "%fx%f", &x, &y) == 2) outrun::pointer::Move(x, y);
+      }
+      continue;
+    }
     if (s.button.rfind("open=", 0) == 0) {
       if (!moved[i] && now >= s.at) { moved[i] = true; if (openHandler) openHandler(s.button.substr(5)); }
+      continue;
+    }
+    if (s.button.rfind("name=", 0) == 0) {
+      if (!moved[i] && now >= s.at) { moved[i] = true; if (nameHandler) nameHandler(s.button.substr(5)); }
       continue;
     }
     if (s.button.rfind("cvar=", 0) == 0) {  // cvar=name=value, mid-run
@@ -181,6 +204,11 @@ inline bool Read(rex::input::X_INPUT_STATE* state) {
     }
     if (now < s.at || now > s.until) continue;
     const std::string& b = s.button;
+    if (b.rfind("key=", 0) == 0) {
+      const auto vk = unsigned(rex::ui::ParseVirtualKey(b.substr(4)));
+      if (vk && vk < keys.size()) keys[vk] = true;
+      continue;
+    }
     if (b == "start") buttons |= rex::input::X_INPUT_GAMEPAD_START;
     else if (b == "a") buttons |= rex::input::X_INPUT_GAMEPAD_A;
     else if (b == "b") buttons |= rex::input::X_INPUT_GAMEPAD_B;
@@ -192,7 +220,20 @@ inline bool Read(rex::input::X_INPUT_STATE* state) {
     else if (b == "right") { buttons |= rex::input::X_INPUT_GAMEPAD_DPAD_RIGHT; state->gamepad.thumb_lx = 32767; }
     else if (b == "rt") state->gamepad.right_trigger = 255;
     else if (b == "lt") state->gamepad.left_trigger = 255;
+    // The D-pad or a stick alone, the shoulders and Back (Button Mapping tests).
+    else if (b == "lb") buttons |= rex::input::X_INPUT_GAMEPAD_LEFT_SHOULDER;
+    else if (b == "rb") buttons |= rex::input::X_INPUT_GAMEPAD_RIGHT_SHOULDER;
+    else if (b == "back") buttons |= rex::input::X_INPUT_GAMEPAD_BACK;
+    else if (b == "dleft") buttons |= rex::input::X_INPUT_GAMEPAD_DPAD_LEFT;
+    else if (b == "dright") buttons |= rex::input::X_INPUT_GAMEPAD_DPAD_RIGHT;
+    else if (b == "lsleft") state->gamepad.thumb_lx = -32767;
+    else if (b == "lsright") state->gamepad.thumb_lx = 32767;
+    else if (b == "rsup") state->gamepad.thumb_ry = 32767;
+    else if (b == "rsdown") state->gamepad.thumb_ry = -32767;
+    else if (b == "rsleft") state->gamepad.thumb_rx = -32767;
+    else if (b == "rsright") state->gamepad.thumb_rx = 32767;
   }
+  for (size_t k = 0; k < keys.size(); ++k) testKeys[k].store(keys[k], std::memory_order_relaxed);
   // Forks: nudge to the route's side through the second half of each stage.
   static const std::string route = REXCVAR_GET(outrun_test_route);
   const int cp = g_test_checkpoints.load(std::memory_order_relaxed);

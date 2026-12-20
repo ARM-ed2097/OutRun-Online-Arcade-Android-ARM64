@@ -34,7 +34,7 @@
         "show_fps": "false",
         "outrun_window_resolution": "0",
         "outrun_present_filter": "0",
-        "outrun_aspect_ratio": "0",
+        "outrun_aspect": "0",
         "gpu_native_texture_filtering": "0",
         "gpu_native_msaa": "4",
         "color_saturation": "1.0",
@@ -42,6 +42,8 @@
         "color_black_level": "0.0",
         "outrun_hud": "0",
         "outrun_frame_rate": "60",
+        "outrun_hud_position": "0",
+        "outrun_reflections": "0",
         "gpu_native": "true",
         "gpu": "\"auto\""
       }
@@ -111,12 +113,16 @@
     },
     {
       "id": "aspect", "label": "Aspect ratio",
-      "help": "16:9 as on the Xbox 360, or 4:3 like the arcade screen.",
+      "help": "Auto fills a screen wider than 16:9 with a wider view (16:9 as on the Xbox 360 on other screens). 4:3 is like the arcade screen; 16:10, 21:9 and 32:9 widen or narrow the view to that shape.",
       "choices": [
-        { "label": "16:9", "set": { "outrun_aspect_ratio": "0" } },
-        { "label": "4:3", "set": { "outrun_aspect_ratio": "1" } }
+        { "label": "Auto", "set": { "outrun_aspect": "0" } },
+        { "label": "4:3", "set": { "outrun_aspect": "1" } },
+        { "label": "16:9", "set": { "outrun_aspect": "2" } },
+        { "label": "16:10", "set": { "outrun_aspect": "3" } },
+        { "label": "21:9", "set": { "outrun_aspect": "4" } },
+        { "label": "32:9", "set": { "outrun_aspect": "5" } }
       ],
-      "defaults": { "outrun_aspect_ratio": "0" }
+      "defaults": { "outrun_aspect": "0" }
     },
     {
       "id": "antialiasing", "label": "Anti-aliasing",
@@ -163,6 +169,25 @@
       "defaults": { "outrun_hud": "0" }
     },
     {
+      "id": "hud_position", "label": "HUD position",
+      "help": "On screens wider than 16:9: the speedometer, time and map at the screen edges, or in a centered 16:9 area.",
+      "choices": [
+        { "label": "Screen edges", "set": { "outrun_hud_position": "0" } },
+        { "label": "Centered 16:9", "set": { "outrun_hud_position": "1" } }
+      ],
+      "defaults": { "outrun_hud_position": "0" }
+    },
+    {
+      "id": "reflections", "label": "Reflections",
+      "help": "The reflection on your car. Original is the Xbox 360's; High and Ultra draw it in more detail and smooth it at a distance (more work for the graphics card).",
+      "choices": [
+        { "label": "Original", "set": { "outrun_reflections": "0" } },
+        { "label": "High", "set": { "outrun_reflections": "1" } },
+        { "label": "Ultra", "set": { "outrun_reflections": "2" } }
+      ],
+      "defaults": { "outrun_reflections": "0" }
+    },
+    {
       "id": "frame_rate", "label": "Frame rate",
       "help": "Pictures a second. 60 is the game's own; higher rates draw extra pictures in between (shown up to about a game frame later). Display matches your screen's refresh rate; Unlimited shows as many as the PC can.",
       "choices": [
@@ -179,6 +204,15 @@
       "defaults": { "outrun_frame_rate": "60" }
     },
     {
+      "id": "vsync", "label": "V-Sync",
+      "help": "On waits for the screen's refresh before showing each picture (no tearing). Off shows pictures at once, which can tear. The game's speed is the same either way.",
+      "choices": [
+        { "label": "On", "set": { "vsync": "true" } },
+        { "label": "Off", "set": { "vsync": "false" } }
+      ],
+      "defaults": { "vsync": "true" }
+    },
+    {
       "id": "fps", "label": "Show FPS",
       "help": "The frame rate in a corner of the game.",
       "choices": [
@@ -186,6 +220,18 @@
         { "label": "On", "set": { "show_fps": "true" } }
       ],
       "defaults": { "show_fps": "false" }
+    },
+    {
+      "id": "language", "label": "Language",
+      "help": "The game's menus, text and voices, as on an Xbox 360 set to that language. Takes effect the next time the game starts.",
+      "choices": [
+        { "label": "English", "set": { "user_language": "1" } },
+        { "label": "Deutsch (German)", "set": { "user_language": "3" } },
+        { "label": "Español (Spanish)", "set": { "user_language": "5" } },
+        { "label": "Français (French)", "set": { "user_language": "4" } },
+        { "label": "Italiano (Italian)", "set": { "user_language": "6" } }
+      ],
+      "defaults": { "user_language": "1" }
     },
     {
       "id": "saturation", "label": "Vivid colors", "group": "Picture",
@@ -219,7 +265,7 @@
     },
     {
       "id": "graphics_api", "label": "Graphics API", "group": "Compatibility",
-      "help": "Auto uses Direct3D 12 on NVIDIA cards and Vulkan on others (Vulkan under Proton). Try the other one if the picture is wrong or the game won't start.",
+      "help": "Auto uses Direct3D 12 on NVIDIA and Intel graphics and Vulkan on others (Vulkan under Proton). Try the other one if the picture is wrong or the game won't start.",
       "choices": [
         { "label": "Auto", "set": { "gpu": "\"auto\"" } },
         { "label": "Direct3D 12", "set": { "gpu": "\"d3d12\"" } },

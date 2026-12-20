@@ -366,6 +366,12 @@ bool PresenterIsVulkan(std::string* device_name) {
   return true;
 }
 
+const char* PresenterApi() {
+  auto* gs = graphics_system();
+  if (!gs || !gs->provider()) return nullptr;
+  return dynamic_cast<rex::ui::vulkan::VulkanProvider*>(gs->provider()) ? "Vulkan" : "Direct3D 12";
+}
+
 bool Setup(uint32_t w, uint32_t h) {
   rex::ui::vulkan::VulkanProvider* p = provider();
   if (!p || !p->vulkan_device()) return false;

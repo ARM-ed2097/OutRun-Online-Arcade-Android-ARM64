@@ -24,22 +24,25 @@ Free and open-source.
 
 - **Native renderer:** Plume on Direct3D 12 or Vulkan (Vulkan on Linux)
 - **Resolution:** windowed or fullscreen at 720p, 1080p, 1440p or 4K
-- **Frame rate:** 60 FPS with V-Sync and an optional FPS counter
+- **Frame rate:** 60 FPS, V-Sync on or off (**Graphics → V-Sync**) and an optional FPS counter
 - **FPS (experimental):** 60 (default), 90 to 240, Unlimited or Display Refresh Rate, with blended in-between frames for high refresh rate screens; the game itself still runs at 60
 - **Render Scale:** 1x, 2x or 3x
 - **Anti-aliasing and texture filtering:** up to 8x MSAA (4x by default) and up to 16x anisotropic filtering
 - **Image filters:** AMD FSR or sharpening
-- **Aspect ratio:** 16:9 or 4:3
+- **Aspect ratio:** Auto, 4:3, 16:9, 16:10, 21:9 or 32:9; ultrawide screens show more to the sides, with the HUD at the screen edges or in the centre
+- **Car reflections:** Original (Xbox 360), High or Ultra
 - **HUD:** Original, Sharp, HD (redrawn at high resolution) or Off, also from the pause menu
 - **Picture settings:** vivid colours, contrast and black level
 - **Shader cache:** shaders are prepared once on your PC so races start smoothly
 
 ### Controls & Quality of Life
 
-- **Controller support:** Xbox controllers with the original console controls
+- **Controller support:** Xbox, PlayStation, Nintendo and Steam Deck controllers with the original console controls
+- **Button Mapping:** choose the keys and controller buttons for each driving action in **Help & Options**
 - **Keyboard support:** play the whole game on a keyboard
 - **Mouse in every menu:** hover, click, right-click to go back, wheel to scroll and clickable prompts
-- **Button prompts:** show your keyboard keys when no controller is connected
+- **Button prompts:** icons that match your controller, or your keyboard keys when you use the keyboard
+- **Game language:** English, German, Spanish, French or Italian, chosen on the setup screen
 - **High-score initials:** entered directly in the ranking table with a controller or keyboard
 - **Exit Game:** quit from the main menu
 - **Built-in updater:** **Help & Options → Check for Updates** on Windows and Linux

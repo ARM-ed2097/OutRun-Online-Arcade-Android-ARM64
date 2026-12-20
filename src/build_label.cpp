@@ -36,7 +36,7 @@ class Label final : public rex::ui::ImGuiDialog {
     // The game picture's corner (letterboxed like menu_affordances), in whole
     // multiples of the overlay's pixel font so it stays crisp.
     const float gameW=pointer::fourByThree?960.f:1280.f;
-    const float scale=std::min(io.DisplaySize.x/gameW,io.DisplaySize.y/720.f);
+    const float scale=pointer::OverlayScale(io.DisplaySize.x,io.DisplaySize.y);
     if(scale<=0)return;
     const ImVec2 origin((io.DisplaySize.x-gameW*scale)*.5f,(io.DisplaySize.y-720*scale)*.5f);
     auto* draw=ImGui::GetForegroundDrawList();

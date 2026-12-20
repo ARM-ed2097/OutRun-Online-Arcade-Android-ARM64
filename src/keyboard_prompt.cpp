@@ -102,8 +102,6 @@ std::string GuestText(const uint8_t* p) {
   return text;
 }
 
-bool Scripted() { return !REXCVAR_GET(outrun_test_script).empty(); }
-
 using outrun::prompt_bar::Bar;
 
 class InitialsEntry final : public rex::ui::ImGuiDialog {
@@ -227,13 +225,14 @@ class InitialsEntry final : public rex::ui::ImGuiDialog {
     // The controls bar, in the free strip under the table (game picture
     // coordinates, letterboxed like the other overlays).
     const float gameW = outrun::pointer::fourByThree ? 960.f : 1280.f;
-    const float scale = std::min(io.DisplaySize.x / gameW, io.DisplaySize.y / 720.f);
+    const float scale = outrun::pointer::OverlayScale(io.DisplaySize.x, io.DisplaySize.y);
     if (scale <= 0) return;
     const ImVec2 origin((io.DisplaySize.x - gameW * scale) * .5f, (io.DisplaySize.y - 720 * scale) * .5f);
     ImDrawList* draw = ImGui::GetForegroundDrawList();
     const Bar bar(draw, scale);
     const float y = std::floor(origin.y + 668 * scale);
-    const bool pad = outrun::pointer::controllerConnected.load() || Scripted();
+    // Keys or the controller: Button Prompts, or the device used last (pad_icons.h).
+    const bool pad = !outrun::pad_icons::PromptsForKeyboard();
     std::string own;  // a row off the screen's table: the initials lead the bar
     if (!row_) {
       own = "Initials ";
@@ -282,8 +281,30 @@ void WriteAnswer(uint8_t* out, uint32_t length, const std::string& text) {
 }
 }  // namespace
 
+REXCVAR_DEFINE_BOOL(outrun_test_pad_unfocused, false, "OutRun/Diagnostics",
+                    "Background tests: the overlays (initials, Multiplayer Options, the restart, update and Button "
+                    "Mapping prompts) read real pads while the window has no focus, for a test pad the game reads "
+                    "through SDL; never set in a release")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+
+namespace {
+std::atomic<PadSource> padSource{nullptr};
+WORD StickAsDpad(WORD buttons, SHORT lx, SHORT ly) {
+  if (ly > 16000) buttons |= XINPUT_GAMEPAD_DPAD_UP;
+  if (ly < -16000) buttons |= XINPUT_GAMEPAD_DPAD_DOWN;
+  if (lx > 16000) buttons |= XINPUT_GAMEPAD_DPAD_RIGHT;
+  if (lx < -16000) buttons |= XINPUT_GAMEPAD_DPAD_LEFT;
+  return buttons;
+}
+}  // namespace
+
+void SetPadSource(PadSource source) { padSource = source; }
+
 // Pad buttons (XINPUT_GAMEPAD_*, sticks as the D-pad): the background tests'
-// scripted pad when one is set, else the first connected controller.
+// scripted pad when one is set, else every connected controller. The game
+// reads pads through SDL, so a PlayStation, Switch or other non-XInput pad
+// that drives the race must drive this too (issue 6: such a pad could not
+// enter initials); XInput is read as well, for before SDL starts.
 uint16_t PadButtons(bool focused) {
   rex::input::X_INPUT_STATE scripted{};
   if (outrun::test_script::Read(&scripted)) {
@@ -292,18 +313,21 @@ uint16_t PadButtons(bool focused) {
     if (scripted.gamepad.thumb_ly < -16000) buttons |= XINPUT_GAMEPAD_DPAD_DOWN;
     return buttons;
   }
-  if (!focused) return 0;
+  if (!focused && !REXCVAR_GET(outrun_test_pad_unfocused)) return 0;
+  WORD buttons = 0;
+  if (const PadSource source = padSource.load()) {
+    for (unsigned i = 0; i < 4; ++i) {
+      unsigned short pad = 0;
+      short lx = 0, ly = 0;
+      if (source(i, &pad, &lx, &ly)) buttons |= StickAsDpad(WORD(pad), lx, ly);
+    }
+  }
   XINPUT_STATE state{};
   for (DWORD i = 0; i < 4; ++i) {
     if (XInputGetState(i, &state) != ERROR_SUCCESS) continue;
-    WORD buttons = state.Gamepad.wButtons;
-    if (state.Gamepad.sThumbLY > 16000) buttons |= XINPUT_GAMEPAD_DPAD_UP;
-    if (state.Gamepad.sThumbLY < -16000) buttons |= XINPUT_GAMEPAD_DPAD_DOWN;
-    if (state.Gamepad.sThumbLX > 16000) buttons |= XINPUT_GAMEPAD_DPAD_RIGHT;
-    if (state.Gamepad.sThumbLX < -16000) buttons |= XINPUT_GAMEPAD_DPAD_LEFT;
-    return buttons;
+    buttons |= StickAsDpad(state.Gamepad.wButtons, state.Gamepad.sThumbLX, state.Gamepad.sThumbLY);
   }
-  return 0;
+  return buttons;
 }
 
 void Initialize(rex::ui::ImGuiDrawer* drawer, rex::ui::Window* window) {

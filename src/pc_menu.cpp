@@ -8,8 +8,11 @@
 #include "menu_pointer.h"
 #include "restart_prompt.h"
 #include "update_prompt.h"
+#include "bindings_prompt.h"
 #include "userdata_location.h"
 #include "player_log.h"
+#include "ultrawide.h"
+#include "pad_icons.h"
 #include <rex/cvar.h>
 #include <rex/hook.h>
 #include <rex/logging.h>
@@ -17,6 +20,7 @@
 #include <rex/system/xmemory.h>
 #include <rex/system.h>
 #include <rex/system/interfaces/graphics.h>
+#include <rex/ui/presenter.h>
 #include <rex/ui/window.h>
 #include <rex/ui/window_sdl.h>
 #include <rex/ui/windowed_app_context.h>
@@ -32,8 +36,10 @@ REXCVAR_DEFINE_BOOL(pc_settings_prototype, false, "OutRun",
 REXCVAR_DEFINE_INT32(outrun_window_resolution, 0, "OutRun/Graphics",
                     "Window resolution: 0=720p, 1=1080p, 2=1440p, 3=2160p").range(0,3);
 
+// Before Aspect Ratio had Auto (outrun_aspect, ultrawide.cpp): 0=16:9, 1=4:3. Read from older
+// pc-settings files only.
 REXCVAR_DEFINE_INT32(outrun_aspect_ratio, 0, "OutRun/Graphics",
-                    "Native aspect on next launch: 0=16:9, 1=4:3").range(0,1);
+                    "Older aspect setting (read from older files; see outrun_aspect): 0=16:9, 1=4:3").range(0,1);
 
 namespace outrun::pc_menu {
 namespace {
@@ -59,6 +65,12 @@ constexpr Text kFrontendTexts[] = {
 };
 std::array<uint32_t,std::size(kFrontendTexts)> frontendTextAddresses{};
 uint32_t keyboardStartText=0;
+// The title's PRESS START for keyboard prompts with a controller plugged in (Enter is START), and for
+// PlayStation and Nintendo icons (pad_icons.h).
+uint32_t enterStartText=0, optionsStartText=0, plusStartText=0;
+// Button Prompts and Controller Icons (Help & Options > Settings and the pause menu's Settings): as saved,
+// and as Accept would save them (their rows preview live).
+outrun::pc_menu::PromptValues promptsCommitted, promptsCandidate;
 rex::Runtime* multiplayerRuntime = nullptr;
 bool multiplayerInstalled = false;
 bool lobbyInstalled = false;
@@ -86,9 +98,10 @@ ApplyFilter applyFilter = nullptr;
 void ResizeWindow(rex::ui::Window* target, unsigned sizeIndex) {
   if (!target->IsFullscreen()) {
     if (auto* sdl = dynamic_cast<rex::ui::WindowSDL*>(target)) {
-      constexpr unsigned widths[] = {1280,1920,2560,3840};
+      // The game frame's aspect (16:9, or the Aspect Ratio's wider or narrower one: ultrawide.cpp).
       constexpr unsigned heights[] = {720,1080,1440,2160};
-      sdl->SetLogicalSize(widths[std::min(sizeIndex,3u)], heights[std::min(sizeIndex,3u)]);
+      const unsigned height = heights[std::min(sizeIndex,3u)];
+      sdl->SetLogicalSize(outrun::ultrawide::WindowWidth(height), height);
     }
   }
 }
@@ -112,6 +125,27 @@ void Preview(size_t index, uint32_t value) {
     return;
   } else if (index == 13) {  // HUD: the renderer makes the HUD's textures again
     rex::cvar::SetFlagByName("outrun_hud", std::to_string(std::min(value, 3u)));
+    return;
+  } else if (index == 15) {  // HUD Position: read by the HUD each frame (ultrawide.cpp)
+    rex::cvar::SetFlagByName("outrun_hud_position", std::to_string(std::min(value, 1u)));
+    return;
+  } else if (index == 16) {  // Reflections: read by the renderer at each reflection pass
+    rex::cvar::SetFlagByName("outrun_reflections", std::to_string(std::min(value, 2u)));
+    return;
+  } else if (index == 17) {  // V-Sync: the SDK's vsync cvar
+    // Direct3D 12 reads it at each present (tearing when off); Vulkan picks its present mode when it makes
+    // the swap chain, so the presenter makes it again, as after a window resize. The game's clock stays at
+    // the video mode's rate either way (fixed_guest_vblank, set at boot).
+    const bool on = value != 0;
+    if ((rex::cvar::GetFlagByName("vsync") == "true") == on) return;
+    rex::cvar::SetFlagByName("vsync", on ? "true" : "false");
+    REXLOG_INFO("PC menu: V-Sync {}", on ? "on" : "off");
+    if (rex::cvar::GetFlagByName("gpu") == "vulkan" && runtime && window) {
+      auto* graphics = runtime->graphics_system();
+      window->app_context().CallInUIThread([graphics] {
+        if (auto* presenter = graphics ? graphics->presenter() : nullptr) presenter->OnSurfaceResizeFromUIThread();
+      });
+    }
     return;
   } else if (index >= 10 && index <= 12) {
     const auto* const* choices = index == 10 ? kSaturation : index == 11 ? kContrast : kBlackLevel;
@@ -153,9 +187,9 @@ void Preview(size_t index, uint32_t value) {
 }
 }
 // The committed PC settings, for the player log's startup header.
-std::array<unsigned, 15> CurrentSettings() {
+std::array<unsigned, 18> CurrentSettings() {
   std::lock_guard lock(mutex);
-  std::array<unsigned, 15> v{};
+  std::array<unsigned, 18> v{};
   for (size_t i = 0; i < v.size(); ++i) v[i] = session.Read(i);
   return v;
 }
@@ -177,6 +211,8 @@ void LoadPrototypeSettings(const std::filesystem::path& configPath) {
         REXLOG_INFO("PC settings: Graphics API from an older settings file treated as not picked (gpu = {})",
                     configuredApi);
       }
+      // Aspect Ratio from outrun_aspect, or from the older outrun_aspect_ratio (LoadSettings).
+      rex::cvar::SetFlagByName("outrun_aspect", std::to_string((*saved)[5]));
       // Older files tied window size to render scale; preserve that size.
       rex::cvar::SetFlagByName("outrun_window_resolution",std::to_string((*saved)[3]));
       // Files from before Frame Rate hold Frame Smoothing (outrun_frame_smoothing, converted by
@@ -192,19 +228,37 @@ void LoadPrototypeSettings(const std::filesystem::path& configPath) {
   } catch (const std::exception& error) {
     REXLOG_ERROR("PC settings were not loaded: {}", error.what());
   }
-  const bool fourByThree=REXCVAR_GET(outrun_aspect_ratio)==1;
+  // Game language (pc-settings.toml user_language, from the Setup screen; the game reads it at boot).
+  {
+    const auto language = rex::cvar::GetFlagByName("user_language");
+    const char* name = language == "1" ? "English" : language == "3" ? "German" : language == "4" ? "French"
+                     : language == "5" ? "Spanish" : language == "6" ? "Italian" : "English (no text for this id)";
+    REXLOG_INFO("Game language: {} (user_language = {})", name, language);
+  }
+  const bool fourByThree=rex::cvar::GetFlagByName("outrun_aspect")=="1";
   outrun::pointer::fourByThree=fourByThree;
   rex::cvar::SetFlagByName("video_mode_width",fourByThree?"1024":"1280");
   rex::cvar::SetFlagByName("video_mode_height",fourByThree?"768":"720");
   // Ignore the removed option even when upgrading with an older overlay DLL.
   rex::cvar::SetFlagByName("presentation_vsync", "false");
+  // V-Sync (Graphics; the SDK's vsync cvar) changes only how pictures reach the screen: the guest's vblank,
+  // the game's clock, stays at the video mode's rate when it is off. (The SDK's vblank worker would tick every
+  // millisecond with vsync off; races measured the same speed either way, so this only makes sure of it.)
+  rex::cvar::SetFlagByName("fixed_guest_vblank", "true");
 }
 void InitializePrototype(rex::Runtime* value, rex::ui::Window* target) {
   frontendRuntime = value;
-  constexpr char prompt[]="PRESS ANY KEY";
-  keyboardStartText=value->memory()->SystemHeapAlloc(sizeof(prompt));
-  if(!keyboardStartText)throw std::runtime_error("Title prompt allocation failed");
-  std::memcpy(value->memory()->virtual_membase()+keyboardStartText,prompt,sizeof(prompt));
+  auto title=[&](std::string_view text){
+    const auto address=value->memory()->SystemHeapAlloc(uint32_t(text.size()+1));
+    if(!address)throw std::runtime_error("Title prompt allocation failed");
+    std::memcpy(value->memory()->virtual_membase()+address,text.data(),text.size());
+    value->memory()->virtual_membase()[address+text.size()]=0;
+    return address;
+  };
+  keyboardStartText=title("PRESS ANY KEY");
+  enterStartText=title("PRESS ENTER");
+  optionsStartText=title(outrun::pad_icons::PressStartText(outrun::pad_icons::kPlayStation));
+  plusStartText=title(outrun::pad_icons::PressStartText(outrun::pad_icons::kNintendo));
   for(size_t i=0;i<std::size(kFrontendTexts);++i) {
     const auto text=kFrontendTexts[i].value;
     const auto address=value->memory()->SystemHeapAlloc(uint32_t(text.size()+1));
@@ -251,7 +305,7 @@ void InitializePrototype(rex::Runtime* value, rex::ui::Window* target) {
   initial[2] = rex::cvar::GetFlagByName("show_fps") == "true";
   initial[3] = unsigned(REXCVAR_GET(outrun_window_resolution));
   initial[4] = unsigned(std::clamp(std::stoi(rex::cvar::GetFlagByName("outrun_present_filter")),0,2));
-  initial[5] = unsigned(REXCVAR_GET(outrun_aspect_ratio));
+  initial[5] = unsigned(std::clamp(std::atoi(rex::cvar::GetFlagByName("outrun_aspect").c_str()), 0, 5));
   initial[6] = rex::cvar::GetFlagByName("gpu_native") == "false" ? 1 : 0;
   initial[7] = rex::cvar::GetFlagByName("gpu") == "vulkan" ? 1 : 0;
   initial[8] = unsigned(std::clamp(std::atoi(rex::cvar::GetFlagByName("gpu_native_texture_filtering").c_str()), 0, 4));
@@ -268,8 +322,13 @@ void InitializePrototype(rex::Runtime* value, rex::ui::Window* target) {
   initial[12] = NearestChoice(kBlackLevel, colour("color_black_level", 0.0));
   initial[13] = unsigned(std::clamp(std::atoi(rex::cvar::GetFlagByName("outrun_hud").c_str()), 0, 3));
   initial[14] = FrameRateRow(FrameRateSetting());
+  initial[15] = unsigned(std::clamp(std::atoi(rex::cvar::GetFlagByName("outrun_hud_position").c_str()), 0, 1));
+  initial[16] = unsigned(std::clamp(std::atoi(rex::cvar::GetFlagByName("outrun_reflections").c_str()), 0, 2));
+  initial[17] = rex::cvar::GetFlagByName("vsync") != "false";
   // The gpu line is saved only once the player picks the API (graphics_api.h).
   session = SettingsSession(initial, outrun::graphics_api::g_choice.chosen);
+  promptsCommitted = promptsCandidate = {outrun::pad_icons::ButtonPrompts(), outrun::pad_icons::ControllerIcons()};
+  SetPromptValues(promptsCommitted);
   rex::cvar::SetFlagByName("outrun_live_resolution", "true");
   Preview(3, initial[3]);
   Preview(4, initial[4]);
@@ -277,6 +336,12 @@ void InitializePrototype(rex::Runtime* value, rex::ui::Window* target) {
   for (size_t i = 0; i < std::size(kTexts); ++i) {
     std::string text(kTexts[i].value);
     if (kTexts[i].id == kUpdateDescription) text += "\nThis copy: version " OUTRUN_VERSION_TEXT;
+    // Window Resolution rows: the window has the game frame's aspect (ultrawide.cpp).
+    if (kTexts[i].id >= kWindowSizeTexts && kTexts[i].id < kWindowSizeTexts + 4 && outrun::ultrawide::FrameWidth()) {
+      constexpr unsigned heights[] = {720, 1080, 1440, 2160};
+      const unsigned height = heights[kTexts[i].id - kWindowSizeTexts];
+      text = std::to_string(outrun::ultrawide::WindowWidth(height)) + " x " + std::to_string(height);
+    }
     const auto address = runtime->memory()->SystemHeapAlloc(uint32_t(text.size()+1));
     if (!address) { runtime = nullptr; REXLOG_ERROR("PC menu text allocation failed"); return; }
     std::memcpy(base+address, text.data(), text.size());
@@ -289,7 +354,7 @@ void ShutdownPrototype() {
   std::lock_guard lock(mutex);
   runtime = nullptr; window = nullptr; installed = false;
   frontendRuntime = nullptr; autoloadInstalled = false;
-  keyboardStartText=0;
+  keyboardStartText=0;enterStartText=optionsStartText=plusStartText=0;
   leaderboardInstalled = false; frontendTextAddresses.fill(0);
   pauseInstalled = false;
   mainMenuInstalled = false;
@@ -394,7 +459,8 @@ REX_HOOK_RAW(sub_821DC338) {
           // the clone's constant pool and registers it normally.
           REX_STORE_U32(row+28, replacement-(row+28));
           installed = true;
-          REXLOG_INFO("PC menu: Help & Options with Graphics and Check for Updates cards at guest {:08X}", replacement);
+          REXLOG_INFO("PC menu: Help & Options with the PC cards (Display, Graphics, Button Mapping, Check for Updates, "
+                      "Setup) at guest {:08X}", replacement);
         } catch (const std::exception& error) {
           REXLOG_ERROR("PC menu patch skipped: {}", error.what());
         }
@@ -413,7 +479,16 @@ REX_HOOK_RAW(sub_8226E8D0) {
   using namespace outrun::pc_menu;
   {
     std::lock_guard lock(mutex);
-    if(ctx.r4.u32==0xE9F4569D && keyboardStartText && !outrun::pointer::controllerConnected.load()) {ctx.r3.u64=keyboardStartText;return;}
+    if(ctx.r4.u32==0xE9F4569D && keyboardStartText) {
+      // PRESS START: PRESS ANY KEY for keyboard prompts (any key starts only without a controller, else
+      // Enter, which is START), the controller's own START for PlayStation and Nintendo icons (pad_icons.h).
+      namespace pad=outrun::pad_icons;
+      const bool connected=outrun::pointer::controllerConnected.load() || pad::ControllerPresent();
+      const int style=pad::PadStyle();
+      const uint32_t text=!connected || pad::PromptsForKeyboard() ? (connected ? enterStartText : keyboardStartText)
+                          : style==pad::kPlayStation ? optionsStartText : style==pad::kNintendo ? plusStartText : 0;
+      if(text){ctx.r3.u64=text;return;}
+    }
     for(size_t i=0;i<std::size(kFrontendTexts);++i) {
       if(frontendTextAddresses[i] && ctx.r4.u32==kFrontendTexts[i].id) {
         ctx.r3.u64=frontendTextAddresses[i]; return;
@@ -441,6 +516,11 @@ REX_HOOK_RAW(sub_82192DA0) {
     const auto call = ctx.r4.u32;
     if (installed && REX_LOAD_U32(call+16) == 1) {
       const auto id = REX_LOAD_U32(REX_LOAD_U32(call+12));
+      if (id == kButtonPromptsSetting || id == kControllerIconsSetting) {  // Settings rows (pad_icons.h)
+        REX_STORE_U32(call+20, id == kButtonPromptsSetting ? promptsCommitted.prompts : promptsCommitted.icons);
+        REX_STORE_U32(call+24, 2); // VM integer type.
+        return;
+      }
       if (id >= kFirstSetting && id < kFirstSetting+SettingsValues{}.size()) {
         const auto value = session.Read(id-kFirstSetting);
         REX_STORE_U32(call+20, value);
@@ -469,9 +549,23 @@ REX_HOOK_RAW(sub_82193418) {
         outrun::update_prompt::ShowSetup();
         return;
       }
+      if (id == kBindingsSetting) {  // the Button Mapping card
+        outrun::bindings_prompt::Show();
+        return;
+      }
+      if (id == kButtonPromptsSetting || id == kControllerIconsSetting) {  // Settings rows: live (pad_icons.h)
+        const bool prompts = id == kButtonPromptsSetting;
+        const auto value = std::min(REX_LOAD_U32(args+4), prompts ? 2u : 5u);
+        const auto commit = REX_LOAD_U32(args+8) != 0;
+        if (prompts) outrun::pad_icons::SetButtonPrompts(value);
+        else outrun::pad_icons::SetControllerIcons(value);
+        if (commit) (prompts ? promptsCandidate.prompts : promptsCandidate.icons) = value;
+        REXLOG_INFO("PC menu: {} {} = {}", commit ? "stage" : "preview", prompts ? "Button Prompts" : "Controller Icons", value);
+        return;
+      }
       if (id >= kFirstSetting && id < kFirstSetting+SettingsValues{}.size()) {
         const auto index = id-kFirstSetting;
-        constexpr uint32_t limits[] = {1, 2, 1, 3, 2, 1, 1, 1, 4, 3, 2, 2, 2, 3, kFrameRateRows-1};
+        constexpr uint32_t limits[] = {1, 2, 1, 3, 2, 5, 1, 1, 4, 3, 2, 2, 2, 3, kFrameRateRows-1, 1, 2, 1};
         const auto value = std::min(REX_LOAD_U32(args+4), limits[index]);
         const auto commit = REX_LOAD_U32(args+8) != 0;
         Preview(index, value);
@@ -494,7 +588,28 @@ REX_HOOK_RAW(sub_8223B648) {
       const bool restart = session.Changed(1) || session.Changed(5) || session.Changed(7);
       SettingsValues before{};
       for (size_t i = 0; i < before.size(); ++i) before[i] = session.Read(i);
-      if (!session.Accept(settingsPath, error)) {
+      // Button Prompts and Controller Icons (Settings rows) go in the same file: written by the session's
+      // save, or on their own when nothing else changed.
+      const bool promptsChanged = promptsCandidate.prompts != promptsCommitted.prompts ||
+                                  promptsCandidate.icons != promptsCommitted.icons;
+      SetPromptValues(promptsCandidate);
+      bool saved = session.Accept(settingsPath, error);
+      if (saved && promptsChanged) {
+        bool sessionChanged = false;
+        for (size_t i = 0; i < before.size(); ++i) sessionChanged = sessionChanged || session.Read(i) != before[i];
+        try {
+          if (!sessionChanged) SaveSettings(settingsPath, before, session.ApiChosen());
+          REXLOG_INFO("PC settings: Button Prompts {}, Controller Icons {}", promptsCandidate.prompts, promptsCandidate.icons);
+        } catch (const std::exception& e) { error = e.what(); saved = false; }
+      }
+      if (saved) promptsCommitted = promptsCandidate;
+      else {
+        promptsCandidate = promptsCommitted;
+        SetPromptValues(promptsCommitted);
+        outrun::pad_icons::SetButtonPrompts(promptsCommitted.prompts);
+        outrun::pad_icons::SetControllerIcons(promptsCommitted.icons);
+      }
+      if (!saved) {
         for (size_t i = 0; i < SettingsValues{}.size(); ++i) Preview(i, session.Read(i));
         REXLOG_ERROR("PC settings save failed; restored previous values: {}", error);
         window->app_context().CallInUIThread([] {

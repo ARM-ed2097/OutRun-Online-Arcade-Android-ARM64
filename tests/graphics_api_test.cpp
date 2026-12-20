@@ -19,7 +19,7 @@ int main() {
   // Classic Xenos renderer: the SDK's own choice, unchanged.
   if (Resolve("auto", false, true, true).resolved != "auto") return 9;
   if (Describe(Resolve("auto", true, true, true)) != "Vulkan (auto: Wine/Proton, Steam Deck)") return 10;
-  if (Describe(Resolve("auto", true, false, false)) != "auto (NVIDIA Direct3D 12, otherwise Vulkan)") return 11;
+  if (Describe(Resolve("auto", true, false, false)) != "auto (NVIDIA and Intel Direct3D 12, otherwise Vulkan)") return 11;
   if (Describe(Resolve("d3d12", true, true, false)) != "Direct3D 12 (chosen)") return 12;
   // Windows before build 19041 (no ID3D12Device8, Plume's Direct3D 12): auto is Vulkan when a Plume
   // Vulkan device could be made, else the plugin's rule; a pick still wins; new builds unchanged.
@@ -34,7 +34,27 @@ int main() {
   if (Resolve("d3d12", true, false, false, 17763, true).resolved != "d3d12") return 24;
   if (Resolve("auto", true, true, false, 17763, false).resolved != "vulkan") return 25;
   if (Describe(Resolve("auto", true, false, false, 17763, true)) != "Vulkan (auto: Windows build 17763, Plume Direct3D 12 needs 19041)") return 26;
-  if (Describe(Resolve("auto", true, false, false, 26100, true)) != "auto (NVIDIA Direct3D 12, otherwise Vulkan)") return 27;
+  if (Describe(Resolve("auto", true, false, false, 26100, true)) != "auto (NVIDIA and Intel Direct3D 12, otherwise Vulkan)") return 27;
+  // Intel GPU (issue #12): auto is Direct3D 12 on Windows; a pick, Wine/Proton, Steam Deck, classic and
+  // old Windows (the Vulkan check) come first; NVIDIA, AMD and unknown stay the plugin's rule.
+  const auto intel = Resolve("auto", true, false, false, 26100, false, kVendorIntel);
+  if (intel.resolved != "d3d12" || !intel.intel_d3d12 || intel.chosen) return 30;
+  if (Describe(intel) != "Direct3D 12 (auto: Intel)") return 31;
+  if (Resolve("", true, false, false, 0, false, kVendorIntel).resolved != "d3d12") return 32;
+  if (Resolve("vulkan", true, false, false, 26100, false, kVendorIntel).resolved != "vulkan") return 33;
+  if (Describe(Resolve("vulkan", true, false, false, 26100, false, kVendorIntel)) != "Vulkan (chosen)") return 34;
+  if (Resolve("auto", true, true, false, 26100, false, kVendorIntel).resolved != "vulkan") return 35;
+  if (Resolve("auto", true, false, true, 26100, false, kVendorIntel).resolved != "vulkan") return 36;
+  if (Resolve("auto", false, false, false, 26100, false, kVendorIntel).resolved != "auto") return 37;
+  if (Resolve("auto", true, false, false, 17763, true, kVendorIntel).resolved != "vulkan") return 38;
+  if (Resolve("auto", true, false, false, 17763, false, kVendorIntel).resolved != "auto") return 39;
+  if (Resolve("auto", true, false, false, 17763, true, kVendorIntel).intel_d3d12) return 40;
+  if (Resolve("auto", true, false, false, 26100, false, 0x1002).resolved != "auto") return 41;  // AMD
+  if (Resolve("auto", true, false, false, 26100, false, kVendorNvidia).resolved != "auto") return 42;
+  if (Resolve("auto", true, false, false, 26100, false, 0).resolved != "auto") return 43;
+  if (PluginAutoApi(Resolve("auto", true, false, false, 26100, false, kVendorNvidia)) != "Direct3D 12") return 44;
+  if (PluginAutoApi(Resolve("auto", true, false, false, 26100, false, 0x1002)) != "Vulkan") return 45;
+  if (!PluginAutoApi(Resolve("auto", true, false, false)).empty()) return 46;
   if (WindowsBuild() < 10240) return 28;  // (this test runs on Windows 10 or 11)
   // Environment: this Windows test machine is not Wine; SteamDeck must be exactly "1".
   if (RunningUnderWine()) std::cout << "note: running under Wine\n";
@@ -44,6 +64,6 @@ int main() {
   if (SteamDeckEnvironment()) return 14;
   _putenv_s("SteamDeck", "");
   if (SteamDeckEnvironment()) return 15;
-  std::cout << "PASS: auto = plugin rule on Windows, Vulkan under Wine/Proton or Steam Deck; picks win; classic unchanged; old Windows auto = Vulkan if usable\n";
+  std::cout << "PASS: auto = plugin rule on Windows, Vulkan under Wine/Proton or Steam Deck; picks win; classic unchanged; old Windows auto = Vulkan if usable; Intel auto = Direct3D 12\n";
   return 0;
 }

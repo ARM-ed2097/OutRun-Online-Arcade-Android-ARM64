@@ -6,6 +6,7 @@
 #include <windows.h>
 #include <dxgi1_6.h>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <vector>
 
@@ -127,6 +128,36 @@ std::string PickMostPowerful() {
   }
   factory->Release();
   return result;
+}
+
+uint32_t GameAdapterVendor(std::string* name) {
+  IDXGIFactory6* factory = nullptr;
+  if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&factory)))) return 0;
+  DXGI_ADAPTER_DESC1 d{};
+  bool found = false;
+  IDXGIAdapter1* adapter = nullptr;
+  // The player's (or PickMostPowerful's) d3d12_adapter: the index the Direct3D 12 provider opens.
+  const std::string set = rex::cvar::GetFlagByName("d3d12_adapter");
+  if (!set.empty() && set != "-1") {
+    const UINT index = UINT(std::strtoul(set.c_str(), nullptr, 10));
+    if (SUCCEEDED(factory->EnumAdapters1(index, &adapter))) {
+      found = SUCCEEDED(adapter->GetDesc1(&d)) && !(d.Flags & DXGI_ADAPTER_FLAG_SOFTWARE);
+      adapter->Release();
+    }
+  }
+  if (!found && SUCCEEDED(factory->EnumAdapterByGpuPreference(0, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE,
+                                                              IID_PPV_ARGS(&adapter)))) {
+    found = SUCCEEDED(adapter->GetDesc1(&d)) && !(d.Flags & DXGI_ADAPTER_FLAG_SOFTWARE);
+    adapter->Release();
+  }
+  for (UINT i = 0; !found && factory->EnumAdapters1(i, &adapter) != DXGI_ERROR_NOT_FOUND; ++i) {
+    found = SUCCEEDED(adapter->GetDesc1(&d)) && !(d.Flags & DXGI_ADAPTER_FLAG_SOFTWARE);
+    adapter->Release();
+  }
+  factory->Release();
+  if (!found) return 0;
+  if (name) *name = Narrow(d.Description);
+  return d.VendorId;
 }
 
 }  // namespace outrun::gpu_preference

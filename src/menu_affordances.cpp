@@ -23,7 +23,7 @@ class Footer final : public rex::ui::ImGuiDialog {
     const auto items=pointer::Footer();
     if(items.empty())return;
     const float gameW=pointer::fourByThree?960.f:1280.f;
-    const float scale=std::min(io.DisplaySize.x/gameW,io.DisplaySize.y/720.f);
+    const float scale=pointer::OverlayScale(io.DisplaySize.x,io.DisplaySize.y);
     if(scale<=0)return;
     // 4:3 shows the middle 960 columns of the 1280-wide picture.
     const float shift=pointer::fourByThree?160.f:0.f;

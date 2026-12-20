@@ -5,14 +5,17 @@
 #include "keyboard_input.h"
 #include "controller_presence.h"
 #include "pc_menu.h"
+#include "ultrawide.h"
 #include "multiplayer_options.h"
 #include "menu_affordances.h"
 #include "build_label.h"
 #include "keyboard_prompt.h"
 #include "restart_prompt.h"
 #include "update_prompt.h"
+#include "bindings_prompt.h"
 #include "exit_game.h"
 #include "ui_font.h"
+#include "pad_icons.h"
 #include "runtime_shortcuts.h"
 #include "userdata_location.h"
 #include "player_log.h"
@@ -42,7 +45,10 @@ class OutrunPortableApp : public rex::ReXApp {
     outrun::player_log::OnWindowClose();
     return true;
   }
-  void OnConfigureFonts(ImFontAtlas* atlas) override { outrun::ui_font::Load(atlas); }
+  void OnConfigureFonts(ImFontAtlas* atlas) override {
+    outrun::ui_font::Load(atlas);
+    outrun::pad_icons::LoadFonts(atlas);  // the prompts' Kenney icons (prompt_bar.h)
+  }
   void OnPreLaunchModule() override {
     // The runtime creates an SDL window; explicitly apply our embedded icon
     // to both title-bar and taskbar slots rather than the SDL default icon.
@@ -65,11 +71,17 @@ class OutrunPortableApp : public rex::ReXApp {
     outrun::keyboard_prompt::Initialize(imgui_drawer(), window());
     outrun::restart_prompt::Initialize(imgui_drawer(), window());
     outrun::update_prompt::Initialize(imgui_drawer(), window());
+    outrun::bindings_prompt::Initialize(imgui_drawer(), window());  // after update_prompt (test open= handler)
     outrun::exit_game::Initialize(window());
+    // The game frame (Aspect Ratio) before pc_menu sizes the window for it.
+    outrun::ultrawide::Initialize(window());
     outrun::pc_menu::InitializePrototype(runtime(), window());
+    // Which controller is held and which device was used last, for the button prompts (pad_icons.h).
+    outrun::pad_icons::Start();
     outrun::player_log::Startup(runtime(), window(), imgui_drawer());
   }
   void OnShutdown() override {
+    outrun::pad_icons::Stop();
     outrun::multiplayer::Shutdown();
     outrun::menu_affordances::Shutdown();
     outrun::build_label::Shutdown();
@@ -77,6 +89,7 @@ class OutrunPortableApp : public rex::ReXApp {
     outrun::pc_menu::ShutdownPrototype();
     outrun::player_log::Shutdown();
     outrun::update_prompt::Shutdown();
+    outrun::bindings_prompt::Shutdown();
     outrun::exit_game::Shutdown();
     outrun::restart_prompt::Shutdown();  // last: may start the game again
   }
@@ -87,6 +100,8 @@ class OutrunPortableApp : public rex::ReXApp {
     if (!outrun::graphics_api::RegisterGpuPluginCvars())
       REXLOG_WARN("rexgpu-xenos.dll could not be loaded early; Graphics API left to the plugin");
     outrun::pc_menu::LoadPrototypeSettings(config_path());
+    // Help & Options > Button Mapping: input-bindings.toml beside pc-settings.toml.
+    outrun::bindings::Load(config_path().parent_path());
 #if defined(_WIN32)
     // The most powerful graphics card on multi-GPU PCs (gpu_preference.h); not under Wine/Proton.
     if (!outrun::graphics_api::RunningUnderWine(nullptr)) {
@@ -101,9 +116,9 @@ class OutrunPortableApp : public rex::ReXApp {
     // The native Plume renderer (native_gpu.cpp) hands its frames to the SDK's
     // presenter and runs on its API. The Xenos plugin still supplies the vblank
     // and stays the fallback if Plume cannot start. "auto": Vulkan under
-    // Wine/Proton or on a Steam Deck, otherwise the plugin's own rule (NVIDIA
-    // Direct3D 12, others Vulkan); a player's own pick always wins
-    // (graphics_api.h). (0.9.0 tried to force Direct3D 12 here, but the cvar
+    // Wine/Proton or on a Steam Deck, Direct3D 12 on an Intel GPU, otherwise
+    // the plugin's own rule (NVIDIA Direct3D 12, others Vulkan); a player's
+    // own pick always wins (graphics_api.h). (0.9.0 tried to force Direct3D 12 here, but the cvar
     // was not registered yet, so that never took effect.)
     {
       using namespace outrun::graphics_api;
@@ -126,7 +141,19 @@ class OutrunPortableApp : public rex::ReXApp {
                     testOld ? " (test: gpu_native_test_no_d3d12 = 1)" : "", detail,
                     std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
       }
-      g_choice = Resolve(requested, native, wine, deck, build, vulkanOk);
+      // The vendor of the GPU the game will use (Intel: Direct3D 12 under auto); test value 1 pretends Intel.
+      uint32_t vendor = 0;
+#if defined(_WIN32)
+      const bool chosen = requested == "d3d12" || requested == "vulkan";
+      if (native && !chosen && !wine && !deck) {
+        std::string adapter = "?";
+        const bool testIntel = rex::cvar::GetFlagByName("gpu_native_test_intel") == "1";
+        vendor = testIntel ? kVendorIntel : outrun::gpu_preference::GameAdapterVendor(&adapter);
+        REXLOG_INFO("Graphics API: auto, GPU vendor {:04X}{}", vendor,
+                    testIntel ? std::string(" (test: gpu_native_test_intel = 1)") : " (" + adapter + ")");
+      }
+#endif
+      g_choice = Resolve(requested, native, wine, deck, build, vulkanOk, vendor);
       g_choice.wine_version = wineVersion;
       // Under Wine/Proton the Vulkan hand-off waited ~7 ms a frame for the GPU at Swap
       // (Steam Deck): hand over the previous frame instead, as the Linux build does.

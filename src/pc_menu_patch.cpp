@@ -172,12 +172,15 @@ class Relocation {
 constexpr size_t kCardPairs = 0x63, kCardsArray = 0xA7;
 constexpr size_t kHeadings = 0xAE, kHeadingsArray = 0xC2;
 constexpr size_t kDescriptions = 0xC9, kDescriptionsArray = 0xDD;
-// Shown order, as original card positions (kGraphicsCard, kUpdateCard = the
-// new cards): Settings, Graphics, Audio Options, Controls, How to play (user's
-// order), then Check for Updates and Setup.
-constexpr int kGraphicsCard = -1, kUpdateCard = -2, kSetupCard = -3;
-constexpr int kOrder[] = {2, kGraphicsCard, 3, 1, 0, kUpdateCard, kSetupCard};
+// Shown order, as original card positions (negative = the port's cards):
+// Settings (the game's five rows, as on the Xbox 360), Display, Graphics,
+// Audio Options, Controls (the game's), Button Mapping, How to play, then
+// Check for Updates and Setup. Display and Graphics open the shared row editor
+// on their own panes; the other new cards call the setter with their own id.
+constexpr int kGraphicsCard = -1, kUpdateCard = -2, kSetupCard = -3, kDisplayCard = -4, kBindingsCard = -5;
+constexpr int kOrder[] = {2, kDisplayCard, kGraphicsCard, 3, 1, kBindingsCard, 0, kUpdateCard, kSetupCard};
 constexpr int kCards = int(std::size(kOrder));
+constexpr int kControlsCard = 1;  // original position: Button Mapping takes its icon
 // On A: global 0 (the caller's map from card position to section, four long)
 // indexed by the chosen card (global 1 field 0) picks How to play / Controls /
 // Settings / Audio, compared at 0x598; its value is dropped at kAfterDispatch.
@@ -195,7 +198,6 @@ constexpr size_t kRowEditor = 0x607;          // shared row editor; the pane is 
 constexpr size_t kRowEditorInput = 0xAA0;     // its native 47 (menu input) call
 constexpr uint32_t kSettingsIcon = 0x9CA663AB;
 constexpr uint32_t kCancelText = 0x21836792, kAcceptText = 0x6D5DA8A8;
-constexpr uint32_t kGraphicsText = 0xFE504316, kGraphicsDescription = 0xFE504317;
 constexpr uint32_t kUpdateIcon = 0xFA1C6ADA;  // How to play's
 
 std::vector<uint8_t> Push(std::initializer_list<uint32_t> values) {
@@ -214,18 +216,27 @@ OptionsScript BuildOptionsScript(std::span<const uint8_t> original) {
   }
   // The cards, headings and descriptions in the new order, with Graphics.
   std::vector<uint8_t> cards, headings, descriptions;
-  int graphicsPosition = 0, updatePosition = 0, setupPosition = 0;
+  int graphicsPosition = 0, updatePosition = 0, setupPosition = 0, displayPosition = 0, bindingsPosition = 0;
+  const uint32_t controlsIcon = Read(original, kCardPairs+kControlsCard*17+6);
   for (int i = 0; i < kCards; ++i) {
     const int from = kOrder[i];
     if (from < 0) {
-      const bool graphics = from == kGraphicsCard, setup = from == kSetupCard;
-      (graphics ? graphicsPosition : setup ? setupPosition : updatePosition) = i;
-      const uint32_t text = graphics ? kGraphicsText : setup ? kSetupText : kUpdateText;
-      auto pair = Push({text, graphics || setup ? kSettingsIcon : kUpdateIcon});
+      struct NewCard { int code; int* position; uint32_t text, description, icon; };
+      const NewCard kinds[] = {
+          {kGraphicsCard, &graphicsPosition, kGraphicsText, kGraphicsDescription, kSettingsIcon},
+          {kDisplayCard, &displayPosition, kDisplayText, kDisplayDescription, kSettingsIcon},
+          {kBindingsCard, &bindingsPosition, kBindingsText, kBindingsDescription, controlsIcon},
+          {kUpdateCard, &updatePosition, kUpdateText, kUpdateDescription, kUpdateIcon},
+          {kSetupCard, &setupPosition, kSetupText, kSetupDescription, kSettingsIcon}};
+      const NewCard* card = nullptr;
+      for (const auto& kind : kinds)
+        if (kind.code == from) card = &kind;
+      *card->position = i;
+      const uint32_t text = card->text;
+      auto pair = Push({text, card->icon});
       Array(pair, 2);
       cards.insert(cards.end(), pair.begin(), pair.end());
-      auto heading = Push({text}),
-           description = Push({graphics ? kGraphicsDescription : setup ? kSetupDescription : kUpdateDescription});
+      auto heading = Push({text}), description = Push({card->description});
       headings.insert(headings.end(), heading.begin(), heading.end());
       descriptions.insert(descriptions.end(), description.begin(), description.end());
       continue;
@@ -235,50 +246,92 @@ OptionsScript BuildOptionsScript(std::span<const uint8_t> original) {
     descriptions.insert(descriptions.end(), original.begin()+kDescriptions+from*5,
                         original.begin()+kDescriptions+from*5+5);
   }
-  // Shown position -> original position, for the section lookup (Graphics
-  // never reaches it; its entry is the original Settings, harmlessly).
+  // Shown position -> original position, for the section lookup (the new
+  // cards never reach it; their entries are the original Settings, harmlessly).
   std::vector<uint8_t> positions;
   for (int from : kOrder) positions.insert(positions.end(), {0x51, uint8_t(from < 0 ? 2 : from)});
   Array(positions, kCards);
-  // On A with Graphics chosen (global 1 is the card menu, its field 0 the
-  // chosen card), as the Controls/Settings/Audio cards do: the pane
+  // On A with Display or Graphics chosen (global 1 is the card menu, its field
+  // 0 the chosen card), as the Controls/Settings/Audio cards do: the pane
   // [Cancel, Accept, rows] into global 9, then the shared row editor; then on
-  // past the original dispatch and the drop of its value.
-  std::vector<uint8_t> pane = Push({kCancelText, kAcceptText});
-  // Live settings first, then the ones taken at the next launch.
-  Spinner(pane, 1024, 0xFE504300, {0xFE504301, 0xFE504302});
-  Spinner(pane, 1027, 0xFE50430A, {0xFE50430B, 0xFE50430C, 0xFE50430D, 0xFE50430E});
-  Spinner(pane, 1032, 0xFE504330, {0xFE504308, 0xFE504305, 0xFE504331, 0xFE504332, 0xFE504333});
-  Spinner(pane, 1033, 0xFE504334, {0xFE504308, 0xFE504305, 0xFE504331, 0xFE504332});
-  Spinner(pane, 1028, 0xFE50430F, {0xFE504310, 0xFE504311, 0xFE504312});
-  Spinner(pane, 1026, 0xFE504307, {0xFE504308, 0xFE504309});
-  // FPS (experimental), under Show FPS: Frame Rate (60, 90, 120, 144, 165, 180, 240, Unlimited,
-  // Display Refresh Rate; live). It took the Graphics API row's place (the popup draws nine rows at
-  // most): the API stays automatic (Vulkan under Wine/Proton, graphics_api.h) unless `gpu` is set in
-  // outrun.toml or pc-settings.toml, which still load as before.
-  Spinner(pane, 1038, 0xFE504341, {0xFE504343, 0xFE504344, 0xFE504345, 0xFE504346, 0xFE504347, 0xFE504348,
-                                   0xFE504349, 0xFE50434A, 0xFE50434B});
+  // past the original dispatch and the drop of its value. The popup draws
+  // nine rows at most: Display has nine, Graphics (seven) room for two more.
+  // Display: the window and picture, live except Aspect Ratio.
+  std::vector<uint8_t> displayRows;
+  Spinner(displayRows, 1024, 0xFE504300, {0xFE504301, 0xFE504302});
+  Spinner(displayRows, 1027, 0xFE50430A, {0xFE50430B, 0xFE50430C, 0xFE50430D, 0xFE50430E});
+  // Aspect Ratio: Auto (the display's when wider than 16:9), 4:3, 16:9, 16:10, 21:9, 32:9 (ultrawide.cpp).
+  Spinner(displayRows, 1029, 0xFE504313, {kAspectAuto, 0xFE504315, 0xFE504314, kAspect1610, kAspect219, kAspect329});
+  // HUD Position: Screen Edges, Centered 16:9 (frames wider than 16:9; also in the pause menu).
+  Spinner(displayRows, 1039, kHudPosition, {kHudEdges, kHudCentred});
+  Spinner(displayRows, 1026, 0xFE504307, {0xFE504308, 0xFE504309});
+  // FPS (experimental), under Show FPS as j placed it (6 Dec): Frame Rate (60, 90, 120, 144, 165, 180, 240,
+  // Unlimited, Display Refresh Rate; live). The Graphics API stays automatic (Vulkan under Wine/Proton,
+  // graphics_api.h) unless `gpu` is set in outrun.toml or pc-settings.toml, which still load as before.
+  Spinner(displayRows, 1038, 0xFE504341, {0xFE504343, 0xFE504344, 0xFE504345, 0xFE504346, 0xFE504347, 0xFE504348,
+                                          0xFE504349, 0xFE50434A, 0xFE50434B});
+  Spinner(displayRows, 1034, 0xFE504335, {0xFE504308, 0xFE504336, 0xFE504337});
+  Spinner(displayRows, 1035, 0xFE504338, {0xFE504336, 0xFE504339, 0xFE504337});
+  Spinner(displayRows, 1036, 0xFE50433A, {0xFE504339, 0xFE50433B, 0xFE50433C});
+  // Graphics: how the game is drawn.
+  std::vector<uint8_t> graphicsRows;
   // The native renderer sizes its targets for the render scale at start.
-  Spinner(pane, 1025, 0xFE504303, {0xFE504304, 0xFE504305, 0xFE504306});
-  Spinner(pane, 1029, 0xFE504313, {0xFE504314, 0xFE504315});
-  Array(pane, 9);
-  Array(pane, 3);
-  pane.insert(pane.end(), {0x27, 0, 9, 0x17});  // global 9 = pane; call frame
-  const size_t call = pane.size();
-  pane.insert(pane.end(), {0x34, 0, 0, 0, 0, 0, 0, 0, 0x01, 0x7D, 0x18});  // editor (line 381); drop its result
-  // Word alignment of the tables after the code: balanced push/pops.
-  const size_t blockFixed = 2+2+1+2+1+3;  // global 1, push 0, index, push position, ==, branch if false
-  // Settings: the picture rows and HUD after the game's five (its op_22 becomes
-  // nine, the popup's most).
-  std::vector<uint8_t> picture;
-  Spinner(picture, 1034, 0xFE504335, {0xFE504308, 0xFE504336, 0xFE504337});
-  Spinner(picture, 1035, 0xFE504338, {0xFE504336, 0xFE504339, 0xFE504337});
-  Spinner(picture, 1036, 0xFE50433A, {0xFE504339, 0xFE50433B, 0xFE50433C});
+  Spinner(graphicsRows, 1025, 0xFE504303, {0xFE504304, 0xFE504305, 0xFE504306});
+  Spinner(graphicsRows, 1028, 0xFE50430F, {0xFE504310, 0xFE504311, 0xFE504312});
+  Spinner(graphicsRows, 1032, 0xFE504330, {0xFE504308, 0xFE504305, 0xFE504331, 0xFE504332, 0xFE504333});
+  Spinner(graphicsRows, 1033, 0xFE504334, {0xFE504308, 0xFE504305, 0xFE504331, 0xFE504332});
+  // Reflections: Original, High, Ultra (the car's reflection, live; native_gpu.cpp, docs/REFLECTIONS.md).
+  Spinner(graphicsRows, 1040, kReflections, {0xFE50433E, 0xFE504337, kReflUltra});
   // HUD: Original, Sharp, HD, Off (live: the renderer makes the HUD's textures again).
-  Spinner(picture, 1037, 0xFE50433D, {0xFE50433E, 0xFE50433F, 0xFE504340, 0xFE504308});
-  // The same HUD row after the in-race Settings' three (pause menu), live too.
+  Spinner(graphicsRows, 1037, 0xFE50433D, {0xFE50433E, 0xFE50433F, 0xFE504340, 0xFE504308});
+  // V-Sync (live: pc_menu.cpp).
+  Spinner(graphicsRows, 1041, kVsyncText, {0xFE504308, 0xFE504309});
+  struct Pane { std::vector<uint8_t> bytes; size_t call = 0, exit = 0; };
+  // The pane block for one card, up to its way out (added by the caller, after any padding).
+  auto paneBlock = [](int position, const std::vector<uint8_t>& rows, uint32_t count) {
+    Pane result;
+    auto& b = result.bytes;
+    b = {0x57, 0x01, 0x51, 0x00, 0x23, 0x51, uint8_t(position), 0x4A, 0x14, 0, 0};  // global 1, its field 0 == position?
+    const auto texts = Push({kCancelText, kAcceptText});
+    b.insert(b.end(), texts.begin(), texts.end());
+    b.insert(b.end(), rows.begin(), rows.end());
+    Array(b, count);
+    Array(b, 3);
+    b.insert(b.end(), {0x27, 0, 9, 0x17});  // global 9 = pane; call frame
+    result.call = b.size();
+    b.insert(b.end(), {0x34, 0, 0, 0, 0, 0, 0, 0, 0x01, 0x7D, 0x18});  // editor (line 381); drop its result
+    return result;
+  };
+  auto closePane = [](Pane& pane) {
+    pane.exit = pane.bytes.size();
+    pane.bytes.insert(pane.bytes.end(), {0x15, 0, 0});  // to kAfterDispatch, filled below
+    const size_t skip = pane.bytes.size()-11;  // the branch-if-false past this card's code
+    pane.bytes[9] = uint8_t(skip >> 8);
+    pane.bytes[10] = uint8_t(skip);
+  };
+  Pane displayPane = paneBlock(displayPosition, displayRows, 9);
+  closePane(displayPane);
+  Pane graphicsPane = paneBlock(graphicsPosition, graphicsRows, 7);
+  // The same HUD row after the in-race Settings' three (pause menu), live too; then HUD Position
+  // (Screen Edges, Centered 16:9: frames wider than 16:9, live; ultrawide.cpp) and Reflections
+  // (Original, High, Ultra: the car's reflection, live; native_gpu.cpp, docs/REFLECTIONS.md), which
+  // the main menu has under Display and Graphics.
   std::vector<uint8_t> pauseRows;
   Spinner(pauseRows, 1037, 0xFE50433D, {0xFE50433E, 0xFE50433F, 0xFE504340, 0xFE504308});
+  Spinner(pauseRows, 1039, kHudPosition, {kHudEdges, kHudCentred});
+  Spinner(pauseRows, 1040, kReflections, {0xFE50433E, 0xFE504337, kReflUltra});
+  // Button Prompts (Automatic, Keyboard and Mouse, Controller) and Controller Icons (Automatic, Xbox 360, Xbox,
+  // PlayStation, Nintendo, Steam Deck), live (pad_icons.h), after those. (Not in Controls: the game draws its
+  // controller picture under that pane's three rows. The main menu's Settings has them too, after
+  // the game's five rows.) Eight rows: the popup draws nine at most.
+  Spinner(pauseRows, kButtonPromptsSetting, kButtonPromptsText, {kPromptsAutomatic, kPromptsKeyboard, kPromptsController});
+  Spinner(pauseRows, kControllerIconsSetting, kControllerIconsText,
+          {kPromptsAutomatic, kIconsXbox360, kIconsXbox, kIconsPlayStation, kIconsNintendo, kIconsSteamDeck});
+  // The same two rows after the main menu's Settings (the game's five rows: global 6).
+  std::vector<uint8_t> settingsRows;
+  Spinner(settingsRows, kButtonPromptsSetting, kButtonPromptsText, {kPromptsAutomatic, kPromptsKeyboard, kPromptsController});
+  Spinner(settingsRows, kControllerIconsSetting, kControllerIconsText,
+          {kPromptsAutomatic, kIconsXbox360, kIconsXbox, kIconsPlayStation, kIconsNintendo, kIconsSteamDeck});
   // On A with Check for Updates chosen: native 64 (the setter, as the row
   // editor calls it: id, value, commit) with the port's own id, which
   // pc_menu.cpp answers by opening the update box (update_prompt.cpp); then on
@@ -294,18 +347,21 @@ OptionsScript BuildOptionsScript(std::span<const uint8_t> original) {
     card[10] = uint8_t(card.size()-11);
     return card;
   };
+  // Button Mapping the same way: pc_menu.cpp opens its box (bindings_prompt.cpp).
   std::vector<uint8_t> update = setterCard(updatePosition, kUpdateSetting);
   const size_t updateExit = update.size()-3;
   const auto setupCard = setterCard(setupPosition, kSetupSetting);
   update.insert(update.end(), setupCard.begin(), setupCard.end());
+  const auto bindingsCard = setterCard(bindingsPosition, kBindingsSetting);
+  update.insert(update.end(), bindingsCard.begin(), bindingsCard.end());
+  // Word alignment of the tables after the code: balanced push/pops in the last pane.
   const size_t others = (cards.size()-68)+(headings.size()-20)+(descriptions.size()-20)+positions.size()+1+
-                        picture.size()+pauseRows.size()+update.size();
-  while ((others+blockFixed+pane.size()+3) % 4) pane.insert(pane.end(), {0x51, 0, 0x18});
-  const size_t exit = pane.size();
-  pane.insert(pane.end(), {0x15, 0, 0});  // to kAfterDispatch, filled below
-  std::vector<uint8_t> block{0x57, 0x01, 0x51, 0x00, 0x23, 0x51, uint8_t(graphicsPosition), 0x4A, 0x14,
-                             uint8_t(pane.size() >> 8), uint8_t(pane.size())};
-  block.insert(block.end(), pane.begin(), pane.end());
+                        pauseRows.size()+settingsRows.size()+update.size()+displayPane.bytes.size();
+  while ((others+graphicsPane.bytes.size()+3) % 4) graphicsPane.bytes.insert(graphicsPane.bytes.end(), {0x51, 0, 0x18});
+  closePane(graphicsPane);
+  std::vector<uint8_t> block = displayPane.bytes;
+  const size_t graphicsAt = block.size();
+  block.insert(block.end(), graphicsPane.bytes.begin(), graphicsPane.bytes.end());
   const size_t updateAt = block.size();
   block.insert(block.end(), update.begin(), update.end());
 
@@ -315,11 +371,11 @@ OptionsScript BuildOptionsScript(std::span<const uint8_t> original) {
                                    {kCardDispatch, block},
                                    {kLoadMenu, positions},
                                    {kSectionLookup, {0x23}},
-                                   {kSettingsRows, picture},
+                                   {kSettingsRows, settingsRows},
                                    {kPauseSettingsRows, pauseRows}});
   OptionsScript result{relocation.Build()};
   auto& b = result.bytes;
-  // Six cards, headings and descriptions.
+  // The cards, headings and descriptions.
   for (size_t array : {kCardsArray, kHeadingsArray, kDescriptionsArray}) {
     const auto at = relocation.Map(array);
     if (b[at] != 0x22 || Read(b, at+3) != 4) throw std::logic_error("Options card array moved");
@@ -328,23 +384,25 @@ OptionsScript BuildOptionsScript(std::span<const uint8_t> original) {
   {
     const auto at = relocation.Map(kSettingsRows);
     if (b[at] != 0x22 || Read(b, at+3) != 5) throw std::logic_error("Settings rows moved");
-    Write(b, at+3, 9);
+    Write(b, at+3, 7);
   }
   {
     const auto at = relocation.Map(kPauseSettingsRows);
     if (b[at] != 0x22 || Read(b, at+3) != 3) throw std::logic_error("In-race Settings rows moved");
-    Write(b, at+3, 4);
+    Write(b, at+3, 8);
   }
-  // The block's call into the shared row editor, and its way out.
+  // The panes' calls into the shared row editor, and their ways out.
   const auto blockAt = relocation.Map(kCardDispatch, true);
-  const auto callAt = blockAt+blockFixed+call, exitAt = blockAt+blockFixed+exit;
-  if (b[callAt] != 0x34 || b[exitAt] != 0x15) throw std::logic_error("Graphics block misplaced");
-  Write(b, callAt+2, uint32_t(int64_t(relocation.Map(kRowEditor, true))-int64_t(callAt+10)));
-  const auto out = int64_t(relocation.Map(kAfterDispatch, true))-int64_t(exitAt+3);
-  b[exitAt+1] = uint8_t(uint16_t(out) >> 8);
-  b[exitAt+2] = uint8_t(out);
-  // The update and Setup blocks' ways out.
-  for (const size_t start : {updateAt, updateAt+updateExit+3}) {
+  for (const auto& [pane, start] : {std::pair{&displayPane, size_t(0)}, std::pair{&graphicsPane, graphicsAt}}) {
+    const auto callAt = blockAt+start+pane->call, exitAt = blockAt+start+pane->exit;
+    if (b[callAt] != 0x34 || b[exitAt] != 0x15) throw std::logic_error("Display/Graphics block misplaced");
+    Write(b, callAt+2, uint32_t(int64_t(relocation.Map(kRowEditor, true))-int64_t(callAt+10)));
+    const auto out = int64_t(relocation.Map(kAfterDispatch, true))-int64_t(exitAt+3);
+    b[exitAt+1] = uint8_t(uint16_t(out) >> 8);
+    b[exitAt+2] = uint8_t(out);
+  }
+  // The update, Setup and Button Mapping blocks' ways out.
+  for (const size_t start : {updateAt, updateAt+updateExit+3, updateAt+2*(updateExit+3)}) {
     const auto exitAt = blockAt+start+updateExit;
     if (b[exitAt] != 0x15 || b[blockAt+start+18] != 0x32) throw std::logic_error("Update/Setup block misplaced");
     const auto cardOut = int64_t(relocation.Map(kAfterDispatch, true))-int64_t(exitAt+3);

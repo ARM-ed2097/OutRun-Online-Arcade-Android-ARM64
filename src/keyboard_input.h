@@ -13,6 +13,7 @@
 #include "audio_diagnostics.h"
 #include "audio_pcm_capture.h"
 #include "test_script.h"
+#include "input_bindings.h"
 
 REXCVAR_DECLARE(int32_t, mnk_user_index);
 
@@ -49,6 +50,7 @@ class OutrunKeyboardInput : public InputDriver,
 
   void OnKeyDown(rex::ui::KeyEvent& event) override {
     const auto key=static_cast<uint16_t>(event.virtual_key());
+    if(is_active())outrun::bindings::KeyDown(key);  // Button Mapping's race keys
     if(is_active())outrun::diagnostics::Key(key,true,event.prev_state());
     if(is_active() && !event.prev_state())outrun::diagnostics::ArmPCM(key,outrun::keyboard::menuActive.load(),outrun::pointer::titleActive.load());
     if(is_active() && outrun::pointer::titleActive.load() && !outrun::pointer::controllerConnected.load() && !event.is_alt_pressed() && !event.is_ctrl_pressed() && !event.is_super_pressed()) {
@@ -69,6 +71,7 @@ class OutrunKeyboardInput : public InputDriver,
   }
   void OnKeyUp(rex::ui::KeyEvent& event) override {
     const auto key=static_cast<uint16_t>(event.virtual_key());
+    outrun::bindings::KeyUp(key);
     if(is_active())outrun::diagnostics::ArmPCMRelease(key,outrun::keyboard::menuActive.load(),outrun::pointer::titleActive.load());
     if(is_active())outrun::diagnostics::Key(key,false,false);
     if(outrun::keyboard::ContextKeys::Index(key)>=0)contextKeys_.Up(key);
@@ -125,6 +128,20 @@ class OutrunKeyboardInput : public InputDriver,
     // Background renderer tests (outrun_test_script): a scripted pad on this
     // slot, read whether or not the window has focus.
     if (user == static_cast<uint32_t>(REXCVAR_GET(mnk_user_index)) && outrun::test_script::Read(state)) {
+      // Button Mapping in a race: the scripted pad as a controller, its key= steps as keys.
+      rex::input::X_INPUT_STATE keys = *state;
+      const bool padMapped = outrun::bindings::ApplyController(state);
+      if (outrun::bindings::ApplyKeyboard(&keys, uint16_t(state->gamepad.buttons))) {
+        if (!padMapped) {  // the scripted pad is the keyboard here: its keys replace it
+          *state = keys;
+        } else {
+          state->gamepad.buttons = uint16_t(state->gamepad.buttons) | uint16_t(keys.gamepad.buttons);
+          state->gamepad.left_trigger = std::max(state->gamepad.left_trigger, keys.gamepad.left_trigger);
+          state->gamepad.right_trigger = std::max(state->gamepad.right_trigger, keys.gamepad.right_trigger);
+          if (int16_t(keys.gamepad.thumb_lx)) state->gamepad.thumb_lx = keys.gamepad.thumb_lx;
+          if (int16_t(keys.gamepad.thumb_ry)) state->gamepad.thumb_ry = keys.gamepad.thumb_ry;
+        }
+      }
       if (outrun::pointer::inputHeld) state->gamepad = {};
       return X_ERROR_SUCCESS;
     }
@@ -135,9 +152,12 @@ class OutrunKeyboardInput : public InputDriver,
       if (result == X_ERROR_SUCCESS && state && is_active()) {
         RunDeferred(Now());
         state->gamepad.buttons = static_cast<uint16_t>(state->gamepad.buttons) | pulse_.Read(Now()) | contextKeys_.Read(Now());
+        // Button Mapping: in a race, custom keys replace the keyboard's driving
+        // input (Esc/Enter still pause); menus keep the keys below.
+        const bool mapped = outrun::bindings::ApplyKeyboard(state, uint16_t(state->gamepad.buttons));
         // These menus read stick directions rather than the D-pad. Mirror arrow
         // button state onto otherwise idle keyboard axes, including short taps.
-        const uint16_t buttons = state->gamepad.buttons;
+        const uint16_t buttons = mapped ? 0 : uint16_t(state->gamepad.buttons);
         if (state->gamepad.thumb_lx == 0) {
           state->gamepad.thumb_lx =
               ((buttons & X_INPUT_GAMEPAD_DPAD_RIGHT) ? 32767 : 0) -
@@ -160,6 +180,7 @@ class OutrunKeyboardInput : public InputDriver,
 
   void OnLostFocus(rex::ui::UISetupEvent& event) override {
     keyboard_.OnLostFocus(event);
+    outrun::bindings::ClearKeys();
     pulse_.Clear();
     contextKeys_.Clear();
     outrun::pointer::Clear();
@@ -202,7 +223,7 @@ class OutrunKeyboardInput : public InputDriver,
     if(handle && GetCursorPos(&point) && ScreenToClient(handle,&point)){x=point.x;y=point.y;}
     RECT client{};float w=float(attached_->GetActualPhysicalWidth()),h=float(attached_->GetActualPhysicalHeight());
     if(handle && GetClientRect(handle,&client)){w=float(client.right);h=float(client.bottom);}
-    return outrun::pointer::ToCanvas(float(x),float(y),w,h,outrun::pointer::fourByThree.load());
+    return outrun::pointer::ToCanvas(float(x),float(y),w,h,outrun::pointer::fourByThree.load(),outrun::pointer::frameWidth.load());
   }
   ButtonPulse pulse_;
   outrun::keyboard::ContextKeys contextKeys_;

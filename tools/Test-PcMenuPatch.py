@@ -1,8 +1,9 @@
 """Exercise the actual C++ menu patcher against private data and malformed input.
 
 All copies live in a temporary directory under out; original assets are read only.
-The patch gives Help & Options a fifth card, Graphics, whose rows are the PC
-settings, and a sixth, Check for Updates; Settings keeps the game's five rows.
+The patch gives Help & Options the port's cards: Display and Graphics, whose
+rows are the PC settings, Button Mapping, Check for Updates and Setup; Settings
+keeps the game's five rows, as on the Xbox 360.
 """
 import argparse
 import hashlib
@@ -18,29 +19,41 @@ ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location('frontend', ROOT/'tools/Inspect-Frontend.py')
 frontend = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(frontend)
-original_path = ROOT/'private/assets/PL_XB/Scripts/frontend.sbn'
+parser = argparse.ArgumentParser()
+parser.add_argument('--probe', type=Path, default=ROOT/'out/build/win-amd64-release/pc_menu_patch_probe.exe')
+# The checkout holding private/assets and out/ (a worktree under out/ has neither).
+parser.add_argument('--data-root', type=Path, default=ROOT)
+parser.add_argument('--report', type=Path, default=None)
+arguments = parser.parse_args()
+probe, DATA = arguments.probe, arguments.data_root
+original_path = DATA/'private/assets/PL_XB/Scripts/frontend.sbn'
 package = original_path.read_bytes()
 assert hashlib.sha256(package).hexdigest() == '1df321009d8ed8c87f4e448102f52cd2f7b6a8f5092a0ebf783e0f278266a6bf'
 start, size = 0x395C, 7410
 script = package[start:start+size]
 u32 = lambda b, p: struct.unpack_from('>I', b, p)[0]
-parser = argparse.ArgumentParser()
-parser.add_argument('--probe', type=Path, default=ROOT/'out/build/win-amd64-release/pc_menu_patch_probe.exe')
-probe = parser.parse_args().probe
 
 # Insertions (script offsets of the original instructions they precede):
-# the card pair, heading and description, then the Graphics block before the
-# card dispatch. The block's size is what is left of the delta.
+# the card pair, heading and description, then the Display, Graphics and setter
+# card blocks before the card dispatch. The block's size is what is left of the delta.
 CARDS, HEADINGS, DESCRIPTIONS, DISPATCH, AFTER_DISPATCH, EDITOR = 0xA7, 0xC2, 0xDD, 0x590, 0x5F8, 0x607
 PAIRS, HEADING_PUSHES, DESCRIPTION_PUSHES, LOAD_MENU, SECTION_LOOKUP = 0x63, 0xAE, 0xC9, 0x592, 0x597
-ORDER = [2, None, 3, 1, 0, 'U', 'S']  # shown cards as original positions; None = Graphics, 'U' = Check for Updates, 'S' = Setup
+# Shown cards as original positions; 'D' = Display, 'G' = Graphics, 'B' = Button Mapping,
+# 'U' = Check for Updates, 'S' = Setup.
+ORDER = [2, 'D', 'G', 3, 1, 'B', 0, 'U', 'S']
 UPDATE_SETTING = 1100  # the setter id the Check for Updates card sends
 SETUP_SETTING = 1101  # and the Setup card's
-GRAPHICS_SETTINGS = [1024, 1027, 1032, 1033, 1028, 1026, 1038, 1025, 1029]  # 1038: FPS (experimental), Frame Rate
-GRAPHICS_CHOICES = [2, 4, 5, 4, 3, 2, 9, 3, 2]
-SETTINGS_ROWS = 0x23F  # op_22 of Settings' five rows; the picture rows go before it
-PICTURE_SETTINGS = [1034, 1035, 1036, 1037]  # Vivid Colours, Contrast, Black Level, HUD
-PAUSE_ROWS = 0x2F7  # op_22 of the in-race Settings' three rows (pause menu, global 8); HUD goes before it
+BINDINGS_SETTING = 1102  # and Button Mapping's
+# Display: Display Mode, Window Resolution, Aspect Ratio, HUD Position, Show FPS, FPS (experimental),
+# Vivid Colours, Contrast, Black Level.
+DISPLAY_SETTINGS = [1024, 1027, 1029, 1039, 1026, 1038, 1034, 1035, 1036]
+DISPLAY_CHOICES = [2, 4, 6, 2, 2, 9, 3, 3, 3]
+# Graphics: Render Scale, Image Filter, Texture Filtering, Anti-Aliasing, Reflections, HUD.
+GRAPHICS_SETTINGS = [1025, 1028, 1032, 1033, 1040, 1037]
+GRAPHICS_CHOICES = [3, 3, 5, 4, 3, 4]
+SETTINGS_ROWS = 0x23F  # op_22 of Settings' five rows; Button Prompts and Controller Icons go before it
+PROMPT_SETTINGS = [1111, 1112]  # Button Prompts, Controller Icons (pad_icons.h: their own setter ids)
+PAUSE_ROWS = 0x2F7  # op_22 of the in-race Settings' three rows (pause menu, global 8); HUD, HUD Position and Reflections go before it
 
 
 def initializer(code, stop):
@@ -66,7 +79,7 @@ def initializer(code, stop):
     return stack
 
 
-with tempfile.TemporaryDirectory(prefix='pc-menu-test-', dir=ROOT/'out') as directory:
+with tempfile.TemporaryDirectory(prefix='pc-menu-test-', dir=DATA/'out') as directory:
     directory = Path(directory)
     source, destination = directory/'original.bin', directory/'patched.bin'
     source.write_bytes(script)
@@ -76,7 +89,7 @@ with tempfile.TemporaryDirectory(prefix='pc-menu-test-', dir=ROOT/'out') as dire
     assert delta % 4 == 0
     # (at, inserted bytes, replaced bytes); the block is what is left of the delta.
     edits = [(PAIRS, 17*len(ORDER), 68), (HEADING_PUSHES, 5*len(ORDER), 20), (DESCRIPTION_PUSHES, 5*len(ORDER), 20), (LOAD_MENU, 2*len(ORDER)+7, 0),
-             (SECTION_LOOKUP, 1, 0), (SETTINGS_ROWS, 3*(26+15)+(26+20), 0), (PAUSE_ROWS, 26+20, 0)]
+             (SECTION_LOOKUP, 1, 0), (SETTINGS_ROWS, (26+15)+(26+30), 0), (PAUSE_ROWS, (26+20)+(26+10)+(26+15)+(26+15)+(26+30), 0)]
     edits.append((DISPATCH, delta-sum(n-r for _, n, r in edits), 0))
 
     def replaced(offset):
@@ -107,21 +120,24 @@ with tempfile.TemporaryDirectory(prefix='pc-menu-test-', dir=ROOT/'out') as dire
         elif position in (CARDS, HEADINGS, DESCRIPTIONS):
             assert old['operands'] == '080000000004' and new['operands'] == '%012x' % (0x080000000000+len(ORDER))
         elif position == SETTINGS_ROWS:
-            assert old['operands'] == '080000000005' and new['operands'] == '080000000009'
+            assert old['operands'] == '080000000005' and new['operands'] == '080000000007'
         elif position == PAUSE_ROWS:
-            assert old['operands'] == '080000000003' and new['operands'] == '080000000004'
+            assert old['operands'] == '080000000003' and new['operands'] == '080000000008'
         else:
             assert new['operands'] == old['operands'], hex(position)
-    # Six cards: [Graphics, the Settings gear] and [Check for Updates, How to
-    # play's icon]; the game's five Settings rows are untouched.
+    # Nine cards: [Display / Graphics / Setup, the Settings gear], [Button Mapping,
+    # the Controls icon] and [Check for Updates, How to play's icon]; the game's
+    # five Settings rows are kept (two rows follow them).
     menu = initializer([i for i in after if moved(0x55) <= i['offset']+80 < moved(0xEB)], None)[-1]
     original_menu = initializer([i for i in before if 0x55 <= i['offset']+80 < 0xEB], None)[-1]
-    graphics = ([0xFE504316, 0x9CA663AB], 0xFE504316, 0xFE504317)
-    update = ([0xFE504318, 0xFA1C6ADA], 0xFE504318, 0xFE504319)
-    setup = ([0xFE50431A, 0x9CA663AB], 0xFE50431A, 0xFE50431E)
-    for field, extra, extra_update, extra_setup in zip((4, 5, 6), graphics, update, setup):
-        assert menu[field] == [extra if o is None else extra_update if o == 'U' else extra_setup if o == 'S' else original_menu[field][o]
-                               for o in ORDER], field
+    controls_icon = original_menu[4][1][1]
+    extras = {'D': ([0xFE504400, 0x9CA663AB], 0xFE504400, 0xFE504401),
+              'G': ([0xFE504316, 0x9CA663AB], 0xFE504316, 0xFE504317),
+              'B': ([0xFE504402, controls_icon], 0xFE504402, 0xFE504403),
+              'U': ([0xFE504318, 0xFA1C6ADA], 0xFE504318, 0xFE504319),
+              'S': ([0xFE50431A, 0x9CA663AB], 0xFE50431A, 0xFE50431E)}
+    for n, field in enumerate((4, 5, 6)):
+        assert menu[field] == [extras[o][n] if isinstance(o, str) else original_menu[field][o] for o in ORDER], field
     assert menu[:4] == original_menu[:4]
     # The section lookup maps the shown card back to its original position.
     lookup = [i for i in after if moved(LOAD_MENU, True) <= i['offset']+80 < moved(LOAD_MENU)]
@@ -131,35 +147,41 @@ with tempfile.TemporaryDirectory(prefix='pc-menu-test-', dir=ROOT/'out') as dire
     settings_old = initializer([i for i in before if 0x181 <= i['offset']+80 < 0x24D], None)
     settings_new = initializer([i for i in after if moved(0x181) <= i['offset']+80 < moved(0x24D)], None)
     assert settings_new[0][:2] == settings_old[0][:2] and settings_new[0][2][:5] == settings_old[0][2]
-    assert [row[1] for row in settings_new[0][2][5:]] == PICTURE_SETTINGS and [len(row[4]) for row in settings_new[0][2][5:]] == [3, 3, 3, 4]
-    # The in-race Settings (pause menu, global 8): the game's three rows, then HUD.
+    assert [row[1] for row in settings_new[0][2][5:]] == PROMPT_SETTINGS and [len(row[4]) for row in settings_new[0][2][5:]] == [3, 6]
+    # The in-race Settings (pause menu, global 8): the game's three rows, then HUD, HUD Position and Reflections.
     pause_old = initializer([i for i in before if 0x293 <= i['offset']+80 < 0x305], None)
     pause_new = initializer([i for i in after if moved(0x293) <= i['offset']+80 < moved(0x305)], None)
     assert pause_new[0][:2] == pause_old[0][:2] and pause_new[0][2][:3] == pause_old[0][2]
-    assert [row[1] for row in pause_new[0][2][3:]] == [1037] and [len(row[4]) for row in pause_new[0][2][3:]] == [4]
-    # The Graphics block: card index 4 (global 1, field 0), the pane in
-    # global 9, the shared editor, then past the original dispatch.
+    assert [row[1] for row in pause_new[0][2][3:]] == [1037, 1039, 1040]+PROMPT_SETTINGS and [len(row[4]) for row in pause_new[0][2][3:]] == [4, 2, 3, 3, 6]
+    # The Display and Graphics blocks: each card's index (global 1, field 0), its
+    # pane in global 9, the shared editor, then past the original dispatch.
     block = [i for i in after if moved(DISPATCH, True) <= i['offset']+80 < moved(DISPATCH)]
-    assert [i['name'] for i in block[:6]] == ['op_57', 'push_i8', 'op_23', 'push_i8', 'op_4a', 'branch_if_false']
-    assert block[3]['operands'] == '%02x' % ORDER.index(None)
-    graphics_exit = next(n for n, i in enumerate(block) if i['name'] == 'branch')
-    update_block, block = block[graphics_exit+1:], block[:graphics_exit+1]
-    assert block[5]['target'] == update_block[0]['offset']
-    rows_end = next(i for i in block if i['opcode'] == 0x27)
-    pane = initializer(block[6:], rows_end)[-1]
-    assert pane[:2] == [0x21836792, 0x6D5DA8A8] and len(pane[2]) == len(GRAPHICS_SETTINGS)
-    assert [row[1] for row in pane[2]] == GRAPHICS_SETTINGS
-    assert [len(row[4]) for row in pane[2]] == GRAPHICS_CHOICES
-    call = next(i for i in block if i['opcode'] == 0x34)
-    assert call['offset']+80+call['size']+int.from_bytes(bytes.fromhex(call['operands'])[1:5], 'big', signed=True) == moved(EDITOR, True)
-    assert block[-1]['name'] == 'branch' and block[-1]['target']+80 == moved(AFTER_DISPATCH, True)
-    # The Check for Updates block: its card, then native 64 (setter) with the
-    # port's id, value 0, commit 0; then past the original dispatch.
-    # Then the Setup block, the same with its own card and id; the update
-    # block's branch-if-false lands on it, and its own on the original dispatch.
-    setup_block, update_block = update_block[12:], update_block[:12]
-    for card_block, card, setting, miss in ((update_block, 'U', UPDATE_SETTING, setup_block[0]['offset']+80),
-                                            (setup_block, 'S', SETUP_SETTING, moved(DISPATCH))):
+    panes = {}
+    for card, settings, choices in (('D', DISPLAY_SETTINGS, DISPLAY_CHOICES), ('G', GRAPHICS_SETTINGS, GRAPHICS_CHOICES)):
+        assert [i['name'] for i in block[:6]] == ['op_57', 'push_i8', 'op_23', 'push_i8', 'op_4a', 'branch_if_false']
+        assert block[3]['operands'] == '%02x' % ORDER.index(card)
+        exit_at = next(n for n, i in enumerate(block) if i['name'] == 'branch')
+        rest, this = block[exit_at+1:], block[:exit_at+1]
+        assert this[5]['target'] == rest[0]['offset']
+        rows_end = next(i for i in this if i['opcode'] == 0x27)
+        pane = initializer(this[6:], rows_end)[-1]
+        assert pane[:2] == [0x21836792, 0x6D5DA8A8] and len(pane[2]) == len(settings) <= 9
+        assert [row[1] for row in pane[2]] == settings, card
+        assert [len(row[4]) for row in pane[2]] == choices, card
+        call = next(i for i in this if i['opcode'] == 0x34)
+        assert call['offset']+80+call['size']+int.from_bytes(bytes.fromhex(call['operands'])[1:5], 'big', signed=True) == moved(EDITOR, True)
+        assert this[-1]['name'] == 'branch' and this[-1]['target']+80 == moved(AFTER_DISPATCH, True)
+        panes[card] = pane
+        block = rest
+    # The Check for Updates, Setup and Button Mapping blocks: each its card, then
+    # native 64 (setter) with the port's id, value 0, commit 0; then past the
+    # original dispatch. Each branch-if-false lands on the next block, the last on
+    # the original dispatch.
+    setters = [block[0:12], block[12:24], block[24:36]]
+    assert len(block) == 36
+    for n, (card, setting) in enumerate((('U', UPDATE_SETTING), ('S', SETUP_SETTING), ('B', BINDINGS_SETTING))):
+        card_block = setters[n]
+        miss = setters[n+1][0]['offset']+80 if n < 2 else moved(DISPATCH)
         assert [i['opcode'] for i in card_block] == [0x57, 0x51, 0x23, 0x51, 0x4A, 0x14, 0x52, 0x51, 0x51, 0x32, 0x18, 0x15]
         assert card_block[3]['operands'] == '%02x' % ORDER.index(card)
         assert card_block[5]['target']+80 == miss
@@ -194,13 +216,16 @@ with tempfile.TemporaryDirectory(prefix='pc-menu-test-', dir=ROOT/'out') as dire
         assert run.returncode != 0 and not rejected.exists()
     run = subprocess.run([str(probe), str(source), str(destination)], capture_output=True)
     assert run.returncode != 0 and destination.read_bytes() == patched
-    inventory = json.loads((ROOT/'out/menu-assets-inventory.json').read_text())
+    inventory = json.loads((DATA/'out/menu-assets-inventory.json').read_text())
     existing = {int(t['id'], 16) for a in inventory for c in a['chunks'] for t in c.get('text_entries', [])}
-    assert not (existing & (set(range(0xFE504300, 0xFE50431F)) | set(range(0xFE504330, 0xFE504343))))
-    report = {'settings_rows_preserved': 5, 'pause_settings_rows': len(pause_new[0][2]), 'graphics_rows': len(pane[2]), 'cards': len(ORDER), 'update_card': ORDER.index('U'), 'setup_card': ORDER.index('S'), 'delta': delta,
+    assert not (existing & (set(range(0xFE504300, 0xFE50431F)) | set(range(0xFE504350, 0xFE504359)) | set(range(0xFE504330, 0xFE50434C)) |
+                            set(range(0xFE504400, 0xFE504404)) | set(range(0xFE504480, 0xFE50448A))))
+    report = {'settings_rows_preserved': 5, 'settings_rows': len(settings_new[0][2]), 'pause_settings_rows': len(pause_new[0][2]), 'display_rows': len(panes['D'][2]),
+              'graphics_rows': len(panes['G'][2]), 'cards': len(ORDER), 'update_card': ORDER.index('U'), 'setup_card': ORDER.index('S'),
+              'bindings_card': ORDER.index('B'), 'delta': delta,
               'relative_branches_verified': branch_count, 'relative_local_calls_verified': call_count,
               'other_scripts_unchanged': 26, 'malformed_inputs_rejected': 3,
               'original_assets_unchanged': original_path.read_bytes() == package,
               'patched_script_sha256': hashlib.sha256(patched).hexdigest()}
-    (ROOT/'out/pc-menu-patch-tests.json').write_text(json.dumps(report, indent=2))
+    (arguments.report or DATA/'out/pc-menu-patch-tests.json').write_text(json.dumps(report, indent=2))
     print(json.dumps(report, indent=2))

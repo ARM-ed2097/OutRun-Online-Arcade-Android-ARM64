@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <mutex>
 #include <deque>
+#include "menu_pointer_geometry.h"
 namespace outrun::pointer {
 struct Click {float x,y;bool back;};
 inline std::mutex mutex;
@@ -15,6 +16,10 @@ inline std::atomic<uint32_t> polledScript{0};
 inline std::atomic<bool> controllerConnected{false};
 // Active boot mode, never the uncommitted settings selection.
 inline std::atomic<bool> fourByThree{false};
+// The game frame's width when it is not the game's own (ultrawide.cpp sets it at start; 0 otherwise).
+inline std::atomic<uint32_t> frameWidth{0};
+// The overlays' scale from the menu canvas to a window (or display) of this size (CanvasScale).
+inline float OverlayScale(float width,float height){return CanvasScale(width,height,fourByThree.load(),frameWidth.load());}
 inline std::atomic<uint64_t> carFooterUntil{0};
 // An overlay that owns the input (the restart prompt): menus see no buttons,
 // clicks, hovers or wheel steps while it is set.

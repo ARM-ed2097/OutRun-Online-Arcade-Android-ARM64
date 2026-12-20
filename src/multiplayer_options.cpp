@@ -1,4 +1,5 @@
 #include "socket_compat.h"
+#include "test_script.h"  // (before Xinput.h, whose macros clash with rex/input)
 #include "win32_compat.h"
 #if defined(_WIN32)
 #include <Xinput.h>
@@ -9,6 +10,7 @@
 #include "multiplayer_settings.h"
 #include "multiplayer_ping.h"
 #include "keyboard_context.h"
+#include "keyboard_prompt.h"
 #include "menu_pointer.h"
 #include <rex/cvar.h>
 #include <rex/hook.h>
@@ -17,12 +19,14 @@
 #include <rex/ui/imgui_dialog.h>
 #include <rex/ui/window.h>
 #include <imgui.h>
+#include <imgui_internal.h>  // ClearActiveID, for the test script name box
 #include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <cstring>
 #include <memory>
 #include <mutex>
+#include <vector>
 
 namespace outrun::multiplayer {
 namespace {
@@ -31,9 +35,12 @@ bool settingsLoaded=false;  // a file that could not be read is never overwritte
 std::atomic<uint64_t> blockUntil{};
 std::mutex stateMutex;
 Preferences saved;
+std::string previousName;  // the name before the last Accept that changed it (under stateMutex)
 std::filesystem::path settingsPath;
 std::string addressText;
 std::unique_ptr<PingMonitor> ping;
+std::string testName;  // test script "name=" (under stateMutex)
+std::atomic<bool> testNamePending{};
 bool Enabled(){return rex::cvar::GetFlagByName("outrun_local_sessions")=="true";}
 
 class OptionsDialog final:public rex::ui::ImGuiDialog,public rex::ui::WindowInputListener {
@@ -84,11 +91,11 @@ class OptionsDialog final:public rex::ui::ImGuiDialog,public rex::ui::WindowInpu
       rex::cvar::SetFlagByName("net_join_address",next.hostAddress);
       {
         std::lock_guard lock(stateMutex);
-        if(next.name!=saved.name)namePending=true;
+        if(next.name!=saved.name){if(!namePending)previousName=saved.name;namePending=true;}
         saved=next;
         if(ping)ping->Enable(next.showPing);
       }
-      REXLOG_INFO("Multiplayer Options saved; Show Ping {}",showPing_ ? "on":"off");
+      REXLOG_INFO("Multiplayer Options saved; Online Name \"{}\", Show Ping {}",next.name,showPing_ ? "on":"off");
       return true;
     } catch(const std::exception& e) {
       REXLOG_ERROR("Multiplayer Options save failed: {}",e.what());
@@ -96,17 +103,10 @@ class OptionsDialog final:public rex::ui::ImGuiDialog,public rex::ui::WindowInpu
       return false;
     }
   }
-  WORD Buttons() {
-    if(!window_->HasFocus())return 0;
-    XINPUT_STATE state{};
-    for(DWORD i=0;i<4;++i)if(XInputGetState(i,&state)==ERROR_SUCCESS) {
-      WORD buttons=state.Gamepad.wButtons;
-      if(state.Gamepad.sThumbLY>16000)buttons|=XINPUT_GAMEPAD_DPAD_UP;
-      if(state.Gamepad.sThumbLY<-16000)buttons|=XINPUT_GAMEPAD_DPAD_DOWN;
-      return buttons;
-    }
-    return 0;
-  }
+  // Every pad the game reads (SDL: PlayStation, Switch and other pads as well
+  // as Xbox ones) and XInput, as the initials entry reads them; XInput alone
+  // left a non-XInput pad unable to press anything here.
+  WORD Buttons() {return WORD(outrun::keyboard_prompt::PadButtons(window_->HasFocus()));}
   void OnDraw(ImGuiIO& io) override {
     if(!enabled)return;
     if(requested.exchange(false)) {
@@ -154,6 +154,13 @@ class OptionsDialog final:public rex::ui::ImGuiDialog,public rex::ui::WindowInpu
       ImGui::TextUnformatted("Online Name");
       ImGui::SameLine(235*scale);
       ImGui::SetNextItemWidth(-1);
+      bool testAccept=false;
+      if(testNamePending.exchange(false)) {
+        testAccept=true;  // types the name and presses Accept
+        std::lock_guard lock(stateMutex);
+        ImGui::ClearActiveID();
+        std::memset(name_,0,sizeof(name_));std::memcpy(name_,testName.data(),std::min(testName.size(),size_t(15)));
+      }
       if(focus_ && selected_==0)ImGui::SetKeyboardFocusHere();
       ImGui::InputText("##player_name",name_,sizeof(name_));
       if(!focus_ && ImGui::IsItemFocused())selected_=0;
@@ -182,7 +189,7 @@ class OptionsDialog final:public rex::ui::ImGuiDialog,public rex::ui::WindowInpu
       if(!focus_ && ImGui::IsItemFocused())selected_=3;
       ImGui::SameLine();
       if(focus_ && selected_==4)ImGui::SetKeyboardFocusHere();
-      accept=ImGui::Button("Accept",ImVec2(145*scale,0)) || (selected_==4 && activate) || (pressed & XINPUT_GAMEPAD_START);
+      accept=ImGui::Button("Accept",ImVec2(145*scale,0)) || (selected_==4 && activate) || (pressed & XINPUT_GAMEPAD_START) || testAccept;
       if(!focus_ && ImGui::IsItemFocused())selected_=4;
       focus_=false;
       cancel|=mouseCancel_.exchange(false);
@@ -238,6 +245,10 @@ void Initialize(rex::ui::ImGuiDrawer* drawer,rex::ui::Window* window) {
   addressText=formatted;
   {std::lock_guard lock(stateMutex);ping=std::make_unique<PingMonitor>(local);ping->Enable(saved.showPing);}
   dialog=std::make_unique<OptionsDialog>(drawer,window);
+  outrun::test_script::nameHandler=[](const std::string& text){
+    {std::lock_guard lock(stateMutex);testName=text;}
+    testNamePending=true;
+  };
   enabled=true;
 }
 void Shutdown() {
@@ -277,20 +288,56 @@ REX_HOOK_RAW(sub_821928A8) {
   if(enabled && (modal || GetTickCount64()<blockUntil.load())){REX_STORE_U32(call+20,0);outrun::pointer::Clear();}
   else REX_STORE_U32(call+20,outrun::pointer::Input(vm,base,REX_LOAD_U32(call+20)));
 }
-// This per-frame profile updater reads the same live manager pointer that its
-// original routine uses. Refresh only user zero's verified 16-byte name cache,
-// on the guest thread, before the next lobby is created. XUID/saves stay intact.
+// The game keeps the signed-in name in several places, all filled once from
+// XamUserGetName/XamUserGetSigninInfo (net_player_name):
+//  - a 16-byte cache per user (+56) in each profile object sub_821194F8 fills
+//    at sign-in (two objects; the per-frame updater below reads the second);
+//  - the network layer's own copy, made once by sub_82115060 when it starts:
+//    the sign-in info at 0x82814748 (name at +24) and two copies of the name
+//    at the start of its state at 0x825A0C90: the player name, and the
+//    lobby name Game Settings shows (it starts as the player name). The
+//    lobby and the packets sent to other players take the name from here.
+// Issue 11: only the second profile cache was refreshed, so after Multiplayer
+// Options the lobby kept the first name ("Turbo Lad"). Every copy is now
+// refreshed on the guest thread before the next lobby; copies the game has not
+// filled yet (network not started) stay empty and fill from the new name. XUID
+// and saves stay intact.
+namespace outrun::multiplayer {
+namespace {
+std::mutex profilesMutex;
+std::vector<uint32_t> profiles;
+constexpr uint32_t kNetworkSigninName=0x82814748+24, kNetworkPlayerName=0x825A0C90, kNetworkLobbyName=0x825A0C90+16;
+}
+}
+REX_HOOK_RAW(sub_821194F8) {
+  using namespace outrun::multiplayer;
+  const auto profile=ctx.r3.u32;
+  __imp__sub_821194F8(ctx,base);
+  std::lock_guard lock(profilesMutex);
+  if(profile && std::find(profiles.begin(),profiles.end(),profile)==profiles.end())profiles.push_back(profile);
+}
 REX_HOOK_RAW(sub_82119388) {
   using namespace outrun::multiplayer;
   __imp__sub_82119388(ctx,base);
   if(enabled && namePending.exchange(false)) {
-    const auto manager=REX_LOAD_U32(uint32_t(-2102984704LL-15064));
-    if(manager) {
-      std::lock_guard lock(stateMutex);
-      std::memset(base+manager+56,0,16);
-      std::memcpy(base+manager+56,saved.name.data(),std::min(saved.name.size(),size_t(15)));
-      REXLOG_INFO("Multiplayer player-name cache refreshed for the next lobby");
-    }
+    std::vector<uint32_t> targets;
+    {std::lock_guard lock(profilesMutex);targets=profiles;}
+    if(const auto manager=REX_LOAD_U32(uint32_t(-2102984704LL-15064));
+        manager && std::find(targets.begin(),targets.end(),manager)==targets.end())targets.push_back(manager);
+    std::lock_guard lock(stateMutex);
+    const auto store=[&](uint32_t address) {
+      std::memset(base+address,0,16);
+      std::memcpy(base+address,saved.name.data(),std::min(saved.name.size(),size_t(15)));
+    };
+    for(const auto profile:targets)store(profile+56);
+    unsigned network=0;
+    for(const uint32_t address:{kNetworkSigninName,kNetworkPlayerName})
+      if(REX_LOAD_U8(address)){store(address);++network;}
+    // The lobby name follows only while it is still the old player name.
+    char lobby[17]{};std::memcpy(lobby,base+kNetworkLobbyName,16);
+    if(lobby[0] && previousName==lobby){store(kNetworkLobbyName);++network;}
+    REXLOG_INFO("Multiplayer player name refreshed for the next lobby ({} profile caches, {} network copies)",
+                targets.size(),network);
   }
 }
 REX_HOOK_RAW(__imp__NetDll_recvfrom) {

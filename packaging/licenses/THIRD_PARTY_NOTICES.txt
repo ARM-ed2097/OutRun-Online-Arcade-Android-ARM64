@@ -1,4 +1,4 @@
-OutRun Online Arcade PC — 0.9.3a
+OutRun Online Arcade PC — 0.9.3b
 
 ReXGlue runtime and Xenos plugin: BSD 3-Clause; includes Xenia-derived code.
 See LICENSE-ReXGlue.txt. https://github.com/rexglue/rexglue-sdk
@@ -21,6 +21,9 @@ hold, Single Player confirm sound, crash report, XMA start latency idea): MIT;
 see LICENSE-darkuni-outrun-arcade-recomp.txt.
 https://github.com/darkuni/outrun-arcade-recomp
 libmspack LZX decompressor: LGPL 2.1; see LICENSE-libmspack-LGPL-2.1.txt.
+Kenney Input Prompts 1.5A (controller and key icons, built into outrun.exe):
+by Kenney (www.kenney.nl), CC0 1.0; see LICENSE-Kenney-Input-Prompts.txt.
+https://kenney.nl/assets/input-prompts
 Source: https://github.com/kyz/libmspack (thirdparty/libmspack in the SDK).
 Microsoft .NET Framework 4.8 and Windows shortcut services are supplied by
 Windows and are not included in this package.

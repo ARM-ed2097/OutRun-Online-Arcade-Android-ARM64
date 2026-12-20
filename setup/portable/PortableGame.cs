@@ -168,21 +168,81 @@ namespace Outrun.Setup {
                 CheckNotRunning();RecoverLocked();if(!Ready())throw new IOException("Import the game before applying Extras.");
                 string link=Path.Combine(desktop??Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),"OutRun Online Arcade.lnk");
                 if(shortcut&&Exists(link))throw new IOException("An OutRun shortcut already exists. It was preserved. Uncheck Create desktop shortcut to play.");
-                if(fullscreen) {
-                    string config=Path.Combine(Resources,"outrun.toml"),text=File.ReadAllText(config);
-                    var pattern=new Regex(@"(?m)^[ \t]*fullscreen[ \t]*=[^\r\n]*");if(pattern.Matches(text).Count>1)throw new IOException("Duplicate fullscreen setting.");
-                    text=pattern.IsMatch(text)?pattern.Replace(text,"fullscreen = true"):"fullscreen = true\n"+text;
-                    string stage=NewStage();try {
-                        var replacements=new Dictionary<string,string>();string next=Path.Combine(stage,"config.toml");File.WriteAllText(next,text,new UTF8Encoding(false));replacements.Add("outrun.toml",next);
-                        // Native settings override the runtime TOML; update both atomically.
-                        string pc=Path.Combine(Resources,"pc-settings.toml");if(File.Exists(pc)) {
-                            string settings=File.ReadAllText(pc);if(pattern.Matches(settings).Count!=1)throw new IOException("Invalid native fullscreen setting.");
-                            string f=Path.Combine(stage,"pc.toml");File.WriteAllText(f,pattern.Replace(settings,"fullscreen = true"),new UTF8Encoding(false));replacements.Add("pc-settings.toml",f);
-                        }
-                        Commit(stage,replacements,CancellationToken.None);
-                    }finally{if(!File.Exists(JournalPath)&&Directory.Exists(stage))Remove(stage);}
-                }
+                if(fullscreen)WriteFullscreen(true);
                 if(shortcut)CreateShortcut(link);
+            }
+        }
+        // Start in fullscreen as the game will start: pc-settings.toml (Display > Display Mode, which wins)
+        // or else outrun.toml. The Setup screen shows it, so a game set to fullscreen in its menus is not
+        // shown as windowed here (and unticking the box makes it windowed again).
+        static readonly Regex FullscreenLine=new Regex(@"(?m)^[ \t]*fullscreen[ \t]*=[^\r\n]*");
+        internal bool Fullscreen {get{
+            foreach(string name in new[]{"pc-settings.toml","outrun.toml"}) {
+                try {
+                    string path=Path.Combine(Resources,name);if(!File.Exists(path))continue;
+                    var m=FullscreenLine.Match(File.ReadAllText(path));
+                    if(m.Success)return m.Value.Split('=')[1].Split('#')[0].Trim()=="true";
+                }catch(IOException){}catch(UnauthorizedAccessException){}
+            }
+            return false;
+        }}
+        internal void SetFullscreen(bool on) {
+            if(on==Fullscreen)return;
+            using(Lock()) {
+                CheckNotRunning();RecoverLocked();if(!Ready())throw new IOException("Import the game before changing the display mode.");
+                WriteFullscreen(on);
+            }
+        }
+        // Both files at once (the native settings override the runtime TOML). Call under Lock().
+        void WriteFullscreen(bool on) {
+            string line=on?"fullscreen = true":"fullscreen = false";
+            string config=Path.Combine(Resources,"outrun.toml"),text=File.ReadAllText(config);
+            if(FullscreenLine.Matches(text).Count>1)throw new IOException("Duplicate fullscreen setting.");
+            text=FullscreenLine.IsMatch(text)?FullscreenLine.Replace(text,line):line+"\n"+text;
+            string stage=NewStage();try {
+                var replacements=new Dictionary<string,string>();string next=Path.Combine(stage,"config.toml");File.WriteAllText(next,text,new UTF8Encoding(false));replacements.Add("outrun.toml",next);
+                string pc=Path.Combine(Resources,"pc-settings.toml");if(File.Exists(pc)) {
+                    string settings=File.ReadAllText(pc);if(FullscreenLine.Matches(settings).Count!=1)throw new IOException("Invalid native fullscreen setting.");
+                    string f=Path.Combine(stage,"pc.toml");File.WriteAllText(f,FullscreenLine.Replace(settings,line),new UTF8Encoding(false));replacements.Add("pc-settings.toml",f);
+                }
+                Commit(stage,replacements,CancellationToken.None);
+            }finally{if(!File.Exists(JournalPath)&&Directory.Exists(stage))Remove(stage);}
+        }
+        // A new resources\pc-settings.toml: the game's own first line and defaults (src/pc_settings_store.cpp).
+        // (Without that first line a Direct3D 12 pick reads as an old file's default and is ignored.)
+        internal const string NewDisplaySettings="# OutRun PC display settings (gpu only once picked in Settings).\nfullscreen = false\nresolution_scale = 1\nshow_fps = false\n"+
+            "outrun_window_resolution = 0\noutrun_present_filter = 0\noutrun_aspect = 0\ngpu_native_texture_filtering = 0\n"+
+            "gpu_native_msaa = 4\ncolor_saturation = 1.0\ncolor_contrast = 1.0\ncolor_black_level = 0.0\noutrun_hud = 0\noutrun_frame_rate = 60\n"+
+            "outrun_hud_position = 0\noutrun_reflections = 0\n";
+        // Game language: the Xbox 360 language id the game reads at boot (the SDK's user_language,
+        // saved in pc-settings.toml). The game's files hold these five; English is the default, as on a
+        // console set to English. No line means English, so English removes the line.
+        internal static readonly int[] LanguageIds={1,3,4,5,6};
+        static readonly Regex LanguageLine=new Regex(@"(?m)^[ \t]*user_language[ \t]*=[^\r\n]*(\r?\n|$)");
+        internal int Language {get{
+            try {
+                string pc=Path.Combine(Resources,"pc-settings.toml");
+                if(File.Exists(pc)) {
+                    var m=LanguageLine.Match(File.ReadAllText(pc));
+                    int id;if(m.Success&&Int32.TryParse(m.Value.Split('=')[1].Split('#')[0].Trim(),out id)&&LanguageIds.Contains(id))return id;
+                }
+            }catch(IOException){}catch(UnauthorizedAccessException){}
+            return 1;
+        }}
+        internal void SetLanguage(int id) {
+            if(!LanguageIds.Contains(id))throw new ArgumentOutOfRangeException("id","Unknown game language.");
+            if(id==Language)return;
+            using(Lock()) {
+                CheckNotRunning();RecoverLocked();if(!Ready())throw new IOException("Import the game before choosing its language.");
+                string pc=Path.Combine(Resources,"pc-settings.toml");
+                string text=File.Exists(pc)?File.ReadAllText(pc):NewDisplaySettings;
+                if(LanguageLine.Matches(text).Count>1)throw new IOException("Duplicate language setting in pc-settings.toml.");
+                text=LanguageLine.Replace(text,"");
+                if(id!=1)text=(text.Length==0||text.EndsWith("\n")?text:text+"\n")+"user_language = "+id+"\n";
+                string stage=NewStage();try {
+                    string f=Path.Combine(stage,"pc.toml");File.WriteAllText(f,text,new UTF8Encoding(false));
+                    Commit(stage,new Dictionary<string,string>{{"pc-settings.toml",f}},CancellationToken.None);
+                }finally{if(!File.Exists(JournalPath)&&Directory.Exists(stage))Remove(stage);}
             }
         }
         // Save & user data folder. Default: resources\userdata. A different folder is

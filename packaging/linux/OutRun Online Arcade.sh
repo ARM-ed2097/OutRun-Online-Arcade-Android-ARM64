@@ -224,8 +224,9 @@ write_display_settings() {
   [ -f "$RES/pc-settings.toml" ] && return
   printf '%s\n' "# OutRun PC display settings (gpu only once picked in Settings)." "fullscreen = false" \
     "resolution_scale = 1" "show_fps = false" "outrun_window_resolution = 0" "outrun_present_filter = 0" \
-    "outrun_aspect_ratio = 0" "gpu_native_texture_filtering = 0" "gpu_native_msaa = 4" "color_saturation = 1.0" \
-    "color_contrast = 1.0" "color_black_level = 0.0" "outrun_hud = 0" "outrun_frame_rate = 60" > "$RES/pc-settings.toml"
+    "outrun_aspect = 0" "gpu_native_texture_filtering = 0" "gpu_native_msaa = 4" "color_saturation = 1.0" \
+    "color_contrast = 1.0" "color_black_level = 0.0" "outrun_hud = 0" "outrun_frame_rate = 60" \
+    "outrun_hud_position = 0" "outrun_reflections = 0" > "$RES/pc-settings.toml"
 }
 # resources/import-manifest.json: the file RecompLauncher waits for (prepare.done in recomplauncher.json,
 # the same file the Windows setup leaves).

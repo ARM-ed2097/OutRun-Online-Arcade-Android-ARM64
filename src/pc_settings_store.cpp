@@ -20,8 +20,9 @@ constexpr unsigned kSamples[] = {1, 2, 4, 8};
 // First line of files that write gpu only when the player picked it.
 constexpr char kHeader[] = "# OutRun PC display settings (gpu only once picked in Settings).";
 void Validate(const SettingsValues& v) {
-  if (v[0] > 1 || v[1] > 2 || v[2] > 1 || v[3] > 3 || v[4] > 2 || v[5] > 1 || v[6] > 1 || v[7] > 1 || v[8] > 4 ||
-      v[9] > 3 || v[10] > 2 || v[11] > 2 || v[12] > 2 || v[13] > 3 || v[14] >= kFrameRateRows)
+  if (v[0] > 1 || v[1] > 2 || v[2] > 1 || v[3] > 3 || v[4] > 2 || v[5] > 5 || v[6] > 1 || v[7] > 1 || v[8] > 4 ||
+      v[9] > 3 || v[10] > 2 || v[11] > 2 || v[12] > 2 || v[13] > 3 || v[14] >= kFrameRateRows || v[15] > 1 ||
+      v[16] > 2 || v[17] > 1)
     throw std::runtime_error("Invalid PC settings value");
 }
 std::string Trim(std::string s) {
@@ -29,11 +30,31 @@ std::string Trim(std::string s) {
   if (first == std::string::npos) return {};
   return s.substr(first, s.find_last_not_of(" \t\r\n")-first+1);
 }
+// The value of `key` in a saved file, or empty.
+std::string SavedValue(const std::filesystem::path& path, const std::string& key) {
+  std::ifstream file(path);
+  std::string line;
+  while (std::getline(file, line)) {
+    const auto comment = line.find('#');
+    if (comment != std::string::npos) line.resize(comment);
+    const auto equals = line.find('=');
+    if (equals != std::string::npos && Trim(line.substr(0, equals)) == key) return Trim(line.substr(equals+1));
+  }
+  return {};
+}
 #if defined(_WIN32)
 [[noreturn]] void WinError(const char* action, DWORD code) {
   throw std::system_error(int(code), std::system_category(), action);
 }
 #endif
+}
+namespace {
+std::atomic<unsigned> promptValues{0};  // prompts | icons << 8
+}
+void SetPromptValues(PromptValues values) { promptValues = (std::min)(values.prompts, 2u) | (std::min)(values.icons, 5u) << 8; }
+PromptValues GetPromptValues() {
+  const unsigned v = promptValues.load();
+  return {v & 0xFF, v >> 8};
 }
 const int kFrameRates[kFrameRateRows] = {60, 90, 120, 144, 165, 180, 240, 0, 1};
 unsigned FrameRateRow(int value) {
@@ -52,6 +73,7 @@ SettingsValues DefaultSettings() {
   v[8] = 2;
   v[9] = 2;
   v[11] = 1;
+  v[17] = 1;  // V-Sync on (outrun.toml's vsync = true)
   return v;
 }
 unsigned NearestChoice(const char* const choices[3], double value) {
@@ -66,7 +88,9 @@ std::optional<SettingsValues> LoadSettings(const std::filesystem::path& path) {
   std::ifstream file(path);
   if (!file) throw std::runtime_error("Cannot read PC settings");
   SettingsValues result = DefaultSettings();
-  unsigned seen = 0;
+  unsigned seen = 0, olderAspect = 0;
+  bool seenLanguage = false;
+  bool seenPrompts = false, seenIcons = false;  // (Settings rows; their own, not SettingsValues rows)
   std::string line;
   while (std::getline(file, line)) {
     const auto comment = line.find('#');
@@ -77,13 +101,29 @@ std::optional<SettingsValues> LoadSettings(const std::filesystem::path& path) {
     if (equals == std::string::npos) throw std::runtime_error("Malformed PC settings");
     const auto key = Trim(line.substr(0, equals));
     const auto value = Trim(line.substr(equals+1));
+    // Game language (Setup screen): the SDK cvar itself, outside the menu's rows (rex::cvar::LoadConfig sets it).
+    if (key == "user_language") {
+      if (seenLanguage) throw std::runtime_error("Duplicate PC settings field");
+      if (!IsGameLanguage(value)) throw std::runtime_error("Invalid language");
+      seenLanguage = true;
+      continue;
+    }
+    if (key == "outrun_button_prompts" || key == "outrun_controller_icons") {
+      bool& seenKey = key == "outrun_button_prompts" ? seenPrompts : seenIcons;
+      if (seenKey) throw std::runtime_error("Duplicate PC settings field");
+      seenKey = true;
+      if (value.size() != 1 || value[0] < '0' || value[0] > (key == "outrun_button_prompts" ? '2' : '5'))
+        throw std::runtime_error("Invalid controller prompt setting");
+      continue;
+    }
     size_t index;
     if (key == "fullscreen") index = 0;
     else if (key == "resolution_scale") index = 1;
     else if (key == "show_fps") index = 2;
     else if (key == "outrun_window_resolution") index = 3;
     else if (key == "outrun_present_filter") index = 4;
-    else if (key == "outrun_aspect_ratio") index = 5;
+    else if (key == "outrun_aspect") index = 5;
+    else if (key == "outrun_aspect_ratio") index = 30;  // (before Auto; outrun_aspect wins when both are there)
     else if (key == "gpu_native") index = 6;
     else if (key == "gpu") index = 7;
     else if (key == "gpu_native_texture_filtering") index = 8;
@@ -93,6 +133,9 @@ std::optional<SettingsValues> LoadSettings(const std::filesystem::path& path) {
     else if (key == "color_black_level") index = 12;
     else if (key == "outrun_hud") index = 13;
     else if (key == "outrun_frame_rate" || key == "outrun_frame_smoothing") index = 14;  // (the second: before Frame Rate)
+    else if (key == "outrun_hud_position") index = 15;
+    else if (key == "outrun_reflections") index = 16;
+    else if (key == "vsync") index = 17;  // V-Sync (Graphics): the SDK cvar, read live by the presenters
     else if (key == "presentation_vsync") index = 31;
     else throw std::runtime_error("Unknown PC settings field");
     if (seen & (1u << index)) throw std::runtime_error("Duplicate PC settings field");
@@ -106,9 +149,20 @@ std::optional<SettingsValues> LoadSettings(const std::filesystem::path& path) {
     } else if (index == 4) {
       if (value.size()!=1 || value[0]<'0' || value[0]>'2') throw std::runtime_error("Invalid spatial filter");
       result[4]=unsigned(value[0]-'0');
-    } else if (index == 5) {
+    } else if (index == 30) {
+      // Before Auto: 0 16:9 (written on every Accept, so usually the default: now Auto, which is
+      // 16:9 on any display not wider than that) or 1 4:3.
       if(value!="0" && value!="1") throw std::runtime_error("Invalid aspect ratio");
+      olderAspect=value=="1" ? 1 : 0;
+    } else if (index == 5) {
+      if (value.size()!=1 || value[0]<'0' || value[0]>'5') throw std::runtime_error("Invalid aspect ratio");
       result[5]=unsigned(value[0]-'0');
+    } else if (index == 15) {
+      if (value!="0" && value!="1") throw std::runtime_error("Invalid HUD position");
+      result[15]=unsigned(value[0]-'0');
+    } else if (index == 16) {
+      if (value!="0" && value!="1" && value!="2") throw std::runtime_error("Invalid reflections");
+      result[16]=unsigned(value[0]-'0');
     } else if (index == 6) {
       if (value != "true" && value != "false") throw std::runtime_error("Invalid renderer");
       result[6] = value == "true" ? 0 : 1;
@@ -152,8 +206,12 @@ std::optional<SettingsValues> LoadSettings(const std::filesystem::path& path) {
   }
   if (file.bad() || (seen & 7) != 7) throw std::runtime_error("Incomplete PC settings file");
   if (!(seen & 8)) result[3] = result[1] == 0 ? 0 : result[1]+1; // Preserve old window size.
+  if (!(seen & (1u << 5))) result[5] = olderAspect;
   Validate(result);
   return result;
+}
+bool IsGameLanguage(const std::string& value) {
+  return value == "1" || value == "3" || value == "4" || value == "5" || value == "6";
 }
 SavedApi SavedGraphicsApi(const std::filesystem::path& path) {
   std::ifstream file(path);
@@ -188,7 +246,7 @@ void SaveSettings(const std::filesystem::path& path, const SettingsValues& value
            << "show_fps = " << (values[2] ? "true" : "false") << '\n'
            << "outrun_window_resolution = " << values[3] << '\n'
            << "outrun_present_filter = " << values[4] << '\n'
-           << "outrun_aspect_ratio = " << values[5] << '\n';
+           << "outrun_aspect = " << values[5] << '\n';
   if (write_api) contents << "gpu = " << (values[7] ? "\"vulkan\"" : "\"d3d12\"") << '\n';
   contents << "gpu_native_texture_filtering = " << values[8] << '\n'
            << "gpu_native_msaa = " << kSamples[values[9]] << '\n'
@@ -196,7 +254,16 @@ void SaveSettings(const std::filesystem::path& path, const SettingsValues& value
            << "color_contrast = " << kContrast[values[11]] << '\n'
            << "color_black_level = " << kBlackLevel[values[12]] << '\n'
            << "outrun_hud = " << values[13] << '\n'
-           << "outrun_frame_rate = " << kFrameRates[values[14]] << '\n';
+           << "outrun_frame_rate = " << kFrameRates[values[14]] << '\n'
+           << "outrun_hud_position = " << values[15] << '\n'
+           << "outrun_reflections = " << values[16] << '\n'
+           << "vsync = " << (values[17] ? "true" : "false") << '\n';
+  // Game language: set by the Setup screen, not the pause menu, so carried over as it was.
+  if (const auto language = SavedValue(path, "user_language"); IsGameLanguage(language))
+    contents << "user_language = " << language << '\n';
+  const PromptValues prompts = GetPromptValues();
+  if (prompts.prompts) contents << "outrun_button_prompts = " << prompts.prompts << '\n';
+  if (prompts.icons) contents << "outrun_controller_icons = " << prompts.icons << '\n';
   const auto bytes = contents.str();
 #if !defined(_WIN32)
   files::WriteStaged(path, bytes, true, "Save PC settings");

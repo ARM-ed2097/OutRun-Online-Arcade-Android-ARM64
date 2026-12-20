@@ -101,6 +101,61 @@ int main() {
       Check(SavedGraphicsApi(directory/"missing.toml")==SavedApi::None,"Missing file has an API");
     }
     {
+      // Aspect Ratio (0 Auto ... 5 32:9) as outrun_aspect, HUD Position as outrun_hud_position; files from before
+      // Auto have outrun_aspect_ratio (0 16:9, now Auto; 1 4:3), which outrun_aspect wins over.
+      SettingsValues v{};v[5]=4;v[15]=1;SaveSettings(path,v);
+      { std::ifstream in(path); std::string saved((std::istreambuf_iterator<char>(in)), {});
+        Check(saved.find("outrun_aspect = 4")!=std::string::npos && saved.find("outrun_hud_position = 1")!=std::string::npos &&
+              saved.find("outrun_aspect_ratio")==std::string::npos,"Aspect Ratio / HUD Position not saved as their cvars"); }
+      Check(*LoadSettings(path)==v,"Aspect Ratio / HUD Position reload");
+      const char* head="fullscreen = false\nresolution_scale = 1\nshow_fps = false\n";
+      { std::ofstream out(path); out << head << "outrun_aspect_ratio = 1\n"; }
+      Check((*LoadSettings(path))[5]==1 && (*LoadSettings(path))[15]==0,"Older 4:3 file");
+      { std::ofstream out(path); out << head << "outrun_aspect_ratio = 0\n"; }
+      Check((*LoadSettings(path))[5]==0,"Older 16:9 file not Auto");
+      { std::ofstream out(path); out << head << "outrun_aspect = 3\noutrun_aspect_ratio = 1\n"; }
+      Check((*LoadSettings(path))[5]==3,"outrun_aspect does not win over the older key");
+      for (const char* bad : {"outrun_aspect = 6", "outrun_aspect = x", "outrun_aspect = ", "outrun_aspect_ratio = 2",
+                              "outrun_hud_position = 2", "outrun_hud_position = edges"}) {
+        { std::ofstream out(path); out << head << bad << "\n"; }
+        bool rejected=false;try{LoadSettings(path);}catch(...){rejected=true;}
+        Check(rejected,"Invalid aspect / HUD position accepted");
+      }
+    }
+    {
+      // Reflections (pause menu Settings): 0 Original (the default, absent from older files), 1 High, 2 Ultra.
+      SettingsValues v{};v[16]=2;SaveSettings(path,v);
+      { std::ifstream in(path); std::string saved((std::istreambuf_iterator<char>(in)), {});
+        Check(saved.find("outrun_reflections = 2")!=std::string::npos,"Reflections not saved as its cvar"); }
+      Check(*LoadSettings(path)==v,"Reflections reload");
+      const char* head="fullscreen = false\nresolution_scale = 1\nshow_fps = false\n";
+      { std::ofstream out(path); out << head; }
+      Check((*LoadSettings(path))[16]==0,"Older file without Reflections is not Original");
+      for (const char* bad : {"outrun_reflections = 3", "outrun_reflections = high", "outrun_reflections = "}) {
+        { std::ofstream out(path); out << head << bad << "\n"; }
+        bool rejected=false;try{LoadSettings(path);}catch(...){rejected=true;}
+        Check(rejected,"Invalid reflections accepted");
+      }
+    }
+    {
+      // V-Sync (Graphics): the SDK's vsync cvar; on when absent (older files: outrun.toml's vsync = true).
+      SettingsValues v=DefaultSettings();v[17]=0;SaveSettings(path,v);
+      { std::ifstream in(path); std::string saved((std::istreambuf_iterator<char>(in)), {});
+        Check(saved.find("vsync = false")!=std::string::npos && saved.find("presentation_vsync")==std::string::npos,
+              "V-Sync not saved as its cvar"); }
+      Check(*LoadSettings(path)==v,"V-Sync reload");
+      const char* head="fullscreen = false\nresolution_scale = 1\nshow_fps = false\n";
+      { std::ofstream out(path); out << head; }
+      Check((*LoadSettings(path))[17]==1,"Older file without V-Sync is not on");
+      { std::ofstream out(path); out << head << "presentation_vsync = false\n"; }
+      Check((*LoadSettings(path))[17]==1,"The removed presentation_vsync changes V-Sync");
+      for (const char* bad : {"vsync = 1", "vsync = off", "vsync = "}) {
+        { std::ofstream out(path); out << head << bad << "\n"; }
+        bool rejected=false;try{LoadSettings(path);}catch(...){rejected=true;}
+        Check(rejected,"Invalid V-Sync accepted");
+      }
+    }
+    {
       // Frame Rate (Graphics > FPS (experimental)): saved as outrun_frame_rate; Frame Smoothing files converted; any 0-1000 read
       // as the nearest row.
       SettingsValues v{};v[14]=3;SaveSettings(path,v);
@@ -136,7 +191,7 @@ int main() {
     Check(*LoadSettings(path)==SettingsValues{0,0,0,3}, "Output size changed render scale");
     SaveSettings(path, {1,2,1});
     { std::ifstream in(path); std::string saved((std::istreambuf_iterator<char>(in)), {});
-      Check(saved.find("vsync")==std::string::npos, "Removed option was written to disk"); }
+      Check(saved.find("presentation_vsync")==std::string::npos, "Removed option was written to disk"); }
     // A reader denying replacement reproduces a real save failure on Windows.
     HANDLE locked = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
     Check(locked != INVALID_HANDLE_VALUE, "Cannot lock saved settings");
@@ -156,9 +211,36 @@ int main() {
       try { LoadSettings(path); } catch (...) { rejected = true; }
       Check(rejected, "Malformed settings accepted");
     }
+    {
+      // Game language (Setup screen): optional, validated, kept by the pause menu's Accept.
+      const char* base = "fullscreen = false\nresolution_scale = 1\nshow_fps = false\n";
+      { std::ofstream out(path); out << base; }
+      SettingsSession lang(*LoadSettings(path));
+      lang.Stage(2,1);
+      Check(lang.Accept(path,error), "Accept without a language failed");
+      { std::ifstream in(path); std::string saved((std::istreambuf_iterator<char>(in)), {});
+        Check(saved.find("user_language")==std::string::npos, "Language written when none was picked"); }
+      for (const char* id : {"1", "3", "4", "5", "6"}) {
+        { std::ofstream out(path); out << base << "user_language = " << id << '\n'; }
+        Check(LoadSettings(path).has_value(), "Valid language refused");
+        SettingsSession keep(*LoadSettings(path));
+        keep.Stage(0,1);
+        Check(keep.Accept(path,error) && (*LoadSettings(path))[0]==1, "Accept with a language failed");
+        std::ifstream in(path); std::string saved((std::istreambuf_iterator<char>(in)), {});
+        Check(saved.find(std::string("user_language = ")+id+"\n")!=std::string::npos, "Accept dropped the language");
+      }
+      for (const char* bad : {"0", "2", "7", "12", "spanish", ""}) {
+        { std::ofstream out(path); out << base << "user_language = " << bad << '\n'; }
+        bool rejected=false;try{LoadSettings(path);}catch(...){rejected=true;}
+        Check(rejected, "Invalid language accepted");
+      }
+      { std::ofstream out(path); out << base << "user_language = 5\nuser_language = 4\n"; }
+      bool twice=false;try{LoadSettings(path);}catch(...){twice=true;}
+      Check(twice, "Duplicate language accepted");
+    }
     std::filesystem::remove(path);
     std::filesystem::remove(directory);
-    std::cout << "PASS: staged/committed separation, Cancel, atomic Accept/reload, locked-file preservation, legacy VSync migration, renderer/API, API written only once picked, malformed input\n";
+    std::cout << "PASS: staged/committed separation, Cancel, atomic Accept/reload, locked-file preservation, legacy VSync migration, renderer/API, API written only once picked, malformed input, game language\n";
     return 0;
   } catch (const std::exception& e) { std::cerr << e.what() << " (evidence: " << directory << ")\n"; return 1; }
 }

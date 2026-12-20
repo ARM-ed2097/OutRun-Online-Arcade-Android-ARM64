@@ -18,6 +18,7 @@ and send the whole `resources\logs` folder.
    ==== OutRun Online Arcade PC v0.9.0 build 69 (hash, date) ====
      OS:        Windows 11 25H2 (build 26200.xxxx)
      Renderer:  Plume (native), Direct3D 12 (gpu = auto)
+     Platform:  Wine/Proton no, Steam Deck no; graphics API Direct3D 12 (auto: Intel)
      GPU:       <adapter> (vendor, device, VRAM), driver <umd> (NVIDIA nnn.nn)
      Display:   windowed/fullscreen, window client WxH, monitor WxH @ Hz
      Settings:  every PC menu row by name (Display Mode=..., Render Scale=..., ...)
@@ -26,6 +27,8 @@ and send the whole `resources\logs` folder.
      Controls:  mnk_mode, controller names (DirectInput) and XInput slots in use
      Network:   private_match, local_sessions
    ```
+   Renderer names the API actually running (the presenter's); with the
+   Graphics API never picked, Settings shows `Graphics API=auto (<API>)`.
    The adapter is the one the runtime picks (DXGI high-performance). The
    driver number is the user-mode driver version; for NVIDIA the familiar
    "566.36"-style number is added.

@@ -111,9 +111,7 @@ namespace Outrun.Portable {
         static void WriteDisplaySettings(Outrun.Setup.PortableGame game) {
             string path=Path.Combine(game.Resources,"pc-settings.toml");
             if(File.Exists(path))return;
-            File.WriteAllText(path,"# OutRun PC display settings (gpu only once picked in Settings).\nfullscreen = false\nresolution_scale = 1\nshow_fps = false\n"+
-                "outrun_window_resolution = 0\noutrun_present_filter = 0\noutrun_aspect_ratio = 0\ngpu_native_texture_filtering = 0\n"+
-                "gpu_native_msaa = 4\ncolor_saturation = 1.0\ncolor_contrast = 1.0\ncolor_black_level = 0.0\noutrun_hud = 0\noutrun_frame_rate = 60\n");
+            File.WriteAllText(path,Outrun.Setup.PortableGame.NewDisplaySettings);
         }
         internal static int Play(Outrun.Setup.PortableGame game) {
             game.Recover();

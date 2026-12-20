@@ -41,12 +41,14 @@
 #include <vector>
 
 #if OUTRUN_HAS_NATIVE
+#include "native_vk_output.h"
 namespace outrun {  // native_gpu.cpp
 bool NativeRendererActive();
 bool RequestMarkTrace(const std::string& path);
 }
 #endif
 #include "pc_menu.h"
+#include "ultrawide.h"
 #include "audio_loop_suppression.h"
 
 REXCVAR_DEFINE_BOOL(outrun_log_files, false, "OutRun/Diagnostics",
@@ -63,6 +65,7 @@ REXCVAR_DEFINE_BOOL(outrun_mark_trace, true, "OutRun/Diagnostics",
 namespace outrun::file_trace { void Arm(); }  // (file_trace.cpp)
 namespace outrun::player_log {
 namespace {
+std::string RunningApi();  // (below: the API actually running)
 // ---------------------------------------------------------------- tables
 struct Stage { const char* code; const char* name; int stage; int column; };
 // Stage folders (Stage\XXXX) of OutRun2 SP and their place on the map (stage
@@ -411,7 +414,7 @@ void Mark() {
   const bool native = false;
 #endif
   const std::string render = fmt::format(
-      "{} {}, scale {}x, AA {}x", native ? "Plume" : "Classic", flag("gpu") == "vulkan" ? "Vulkan" : "D3D12",
+      "{} {}, scale {}x, AA {}x", native ? "Plume" : "Classic", RunningApi() == "Vulkan" ? "Vulkan" : "D3D12",
       flag("resolution_scale").empty() ? "1" : flag("resolution_scale"),
       native ? (flag("gpu_native_msaa").empty() ? "4" : flag("gpu_native_msaa")) : std::string("-"));
   {
@@ -620,19 +623,39 @@ std::string CpuDescription() {
 #endif
 }
 
-constexpr const char* kRowNames[15] = {"Display Mode", "Render Scale", "Show FPS", "Window Resolution", "Image Filter",
+constexpr const char* kRowNames[18] = {"Display Mode", "Render Scale", "Show FPS", "Window Resolution", "Image Filter",
                                        "Aspect Ratio", "Renderer", "Graphics API", "Texture Filtering",
                                        "Anti-aliasing", "Vivid Colors", "Contrast", "Black Level", "HUD",
-                                       "FPS (experimental)"};
+                                       "FPS (experimental)", "HUD Position", "Reflections", "V-Sync"};
 std::string RowValue(size_t row, unsigned v) {
   static const std::vector<std::vector<const char*>> kValues = {
       {"Windowed", "Fullscreen"}, {"1x", "2x", "3x"}, {"Off", "On"},
-      {"1280x720", "1920x1080", "2560x1440", "3840x2160"}, {"Standard", "Sharpen", "FSR"}, {"16:9", "4:3"},
+      {"1280x720", "1920x1080", "2560x1440", "3840x2160"}, {"Standard", "Sharpen", "FSR"},
+      {"Auto", "4:3", "16:9", "16:10", "21:9", "32:9"},
       {"Plume", "Classic"}, {"Direct3D 12", "Vulkan"}, {"Off", "2x", "4x", "8x", "16x"}, {"Off", "2x", "4x", "8x"},
       {"Off", "Low", "High"}, {"Low", "Normal", "High"}, {"Normal", "Deeper", "Deepest"}, {"Original", "Sharp", "HD", "Off"},
-      {"60", "90", "120", "144", "165", "180", "240", "Unlimited", "Display Refresh Rate"}};
+      {"60", "90", "120", "144", "165", "180", "240", "Unlimited", "Display Refresh Rate"},
+      {"Screen Edges", "Centered 16:9"}, {"Original", "High", "Ultra"}, {"Off", "On"}};
+  if (row == 3 && v < 4) {  // the window has the game frame's aspect (ultrawide.cpp)
+    constexpr unsigned heights[] = {720, 1080, 1440, 2160};
+    return std::to_string(outrun::ultrawide::WindowWidth(heights[v])) + "x" + std::to_string(heights[v]);
+  }
   if (row < kValues.size() && v < kValues[row].size()) return kValues[row][v];
   return std::to_string(v);
+}
+
+// The API actually running: the SDK provider's once it exists, else the
+// Graphics API rule (graphics_api.h): the resolved gpu, or under the plugin's
+// own auto Direct3D 12 on NVIDIA and Vulkan otherwise. "auto API" if unknown.
+std::string RunningApi() {
+#if OUTRUN_HAS_NATIVE
+  if (const char* a = outrun::native_vk::PresenterApi()) return a;
+#endif
+  const std::string gpu = rex::cvar::GetFlagByName("gpu");
+  if (gpu == "vulkan") return "Vulkan";
+  if (gpu == "d3d12") return "Direct3D 12";
+  const std::string a = outrun::graphics_api::PluginAutoApi(outrun::graphics_api::g_choice);
+  return a.empty() ? "auto API" : a;
 }
 
 void LogHeader(rex::Runtime* runtime) {
@@ -664,7 +687,10 @@ void LogHeader(rex::Runtime* runtime) {
     const auto v = pc_menu::CurrentSettings();
     for (size_t i = 0; i < v.size(); ++i) {
       if (i == 6) continue;  // (renderer: outrun.toml's gpu_native, above)
-      settings += fmt::format("{}{}={}", settings.empty() ? "" : ", ", kRowNames[i], RowValue(i, v[i]));
+      // Graphics API never picked: the row only shows its default; say auto and what runs.
+      const std::string value = i == 7 && !outrun::graphics_api::g_choice.chosen ? "auto (" + RunningApi() + ")"
+                                                                                  : RowValue(i, v[i]);
+      settings += fmt::format("{}{}={}", settings.empty() ? "" : ", ", kRowNames[i], value);
     }
   } else {
     settings = "PC menu settings off (pc_settings_prototype = false)";
@@ -672,8 +698,8 @@ void LogHeader(rex::Runtime* runtime) {
   auto opt = [](const char* name) { const std::string v = Flag(name); return v.empty() ? std::string("-") : v; };
   REXLOG_INFO("==== OutRun Online Arcade PC {} ====", build);
   REXLOG_INFO("  OS:        {}", OsVersion());
-  REXLOG_INFO("  Renderer:  {}, {} (gpu = {})", native ? "Plume (native)" : "Xenos (classic)",
-              api == "vulkan" ? "Vulkan" : native || api == "d3d12" ? "Direct3D 12" : "auto API", api);
+  REXLOG_INFO("  Renderer:  {}, {} (gpu = {})", native ? "Plume (native)" : "Xenos (classic)", RunningApi(),
+              outrun::graphics_api::g_choice.chosen ? api : "auto");
   {
     const auto& c = outrun::graphics_api::g_choice;
     REXLOG_INFO("  Platform:  Wine/Proton {}, Steam Deck {}; graphics API {}",
@@ -888,7 +914,7 @@ void OnSwap() {
   if (mark) Mark();
 }
 
-void OnSettingsAccepted(const std::array<unsigned, 15>& before, const std::array<unsigned, 15>& after) {
+void OnSettingsAccepted(const std::array<unsigned, 18>& before, const std::array<unsigned, 18>& after) {
   std::string changed;
   for (size_t i = 0; i < after.size(); ++i)
     if (before[i] != after[i])
