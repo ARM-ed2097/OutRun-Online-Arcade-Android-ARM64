@@ -7,7 +7,7 @@ The Steam Deck uses the [Linux release](https://github.com/CaiusCodes/Outrun-Onl
 3. Add `OutRun Online Arcade.sh` to Steam as a non-Steam game (**Steam → Games → Add a Non-Steam Game to My Library**). Don't set a Proton version.
 4. Return to **Game Mode** and start the game from your library.
 
-The Steam Deck's controls work as an Xbox controller.
+The Steam Deck's controls work like a controller, with Steam Deck button icons in the game.
 
 **Steam Deck OLED:** the game runs at 60 FPS. For the smoothest motion, set the refresh rate to 60 Hz in the performance overlay (**... button → Performance → Refresh Rate**).
 

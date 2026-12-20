@@ -6,7 +6,7 @@
 
 A native Windows and Linux PC port of **OutRun Online Arcade** SEGA's 2009 Xbox 360 arcade racer.
 
-Up to 4K and **60 FPS**, an HD HUD, keyboard, mouse and controller support and LAN multiplayer.
+Up to 4K and **60 FPS**, ultrawide screens, an HD HUD, keyboard, mouse and controller support with button mapping, and LAN multiplayer.
 
 ### [Download&nbsp;for&nbsp;Windows](https://github.com/CaiusCodes/Outrun-Online-Arcade-XBLA-PC-Recomp/releases/latest) &nbsp;·&nbsp; [Download&nbsp;for&nbsp;Linux](https://github.com/CaiusCodes/Outrun-Online-Arcade-XBLA-PC-Recomp/releases/latest)
 
@@ -59,7 +59,8 @@ Free and open-source.
 
 - **Faithful rendering:** matches the original look across all 15 stages and the endings
 - **Audio fixes:** clicks, loops, engine pops, start volume and cut-off announcer lines
-- **Smooth frame pacing:** no regular hitch every few seconds
+- **Smooth frame pacing:** no regular hitch every few seconds, and no stutter waves at 60 FPS on 75, 100, 144 and 165 Hz screens (Direct3D 12)
+- **Any controller everywhere:** PlayStation, Nintendo and other controllers can enter high-score initials and type an online name
 
 ## Screenshots
 
@@ -99,7 +100,9 @@ Playing on a Steam Deck? See [Steam Deck setup](docs/steam-deck.md).
 
 ## Controls
 
-Open **Help & Options** from the main menu or the pause menu to change settings. Keys can't be rebound in the game yet, but you can change them in `resources/outrun.toml` (the `keybind_` lines) while the game is closed. An Xbox controller is recommended and uses the original console controls.
+Open **Help & Options** from the main menu or the pause menu to change settings. **Help & Options → Button Mapping** sets the keys and controller buttons for each driving action (steer, accelerate, brake, gear up, gear down, change view), up to two of each, saved in `resources/input-bindings.toml`. Menus keep their usual buttons.
+
+Xbox, PlayStation, Nintendo and Steam Deck controllers use the original console controls. Button prompts follow the controller you use and switch to keyboard keys when you use the keyboard; pick them yourself under **Settings → Button Prompts** and **Controller Icons**.
 
 <details>
 <summary><b>Default keyboard and mouse controls</b></summary>
@@ -148,6 +151,8 @@ The log already lists your system, graphics card, driver and settings. Setup won
 
 **Linux:** see [docs/LINUX.md](docs/LINUX.md) (clang 20 in an Ubuntu 24.04 container, `tools/linux` and `tools/make_linux_release.sh`).
 
+**macOS (Apple Silicon):** a port is in progress and not released yet; see [docs/MACOS.md](docs/MACOS.md).
+
 ## Development & Credits
 
 - [ReXGlue](https://github.com/rexglue/rexglue-sdk) by Tom Clay and contributors – Static recompilation framework (with Xenia-derived code).
@@ -155,6 +160,8 @@ The log already lists your system, graphics card, driver and settings. Setup won
 - [SDL3](https://www.libsdl.org/), [libmspack](https://github.com/kyz/libmspack), [Tracy](https://github.com/wolfpld/tracy), AMD FidelityFX FSR/CAS and Microsoft's DirectX Shader Compiler.
 - Extract-STFS / Velocity – Xbox 360 package (STFS) layout used by the importer.
 - [darkuni/outrun-arcade-recomp](https://github.com/darkuni/outrun-arcade-recomp) (MIT) – Fixes for a startup crash, sound start latency and cut-off sounds.
+- [Kenney's Input Prompts](https://kenney.nl/assets/input-prompts) (CC0) – Controller and keyboard button icons.
+- [naymapl](https://github.com/naymapl) – macOS (Apple Silicon) port.
 
 The project's own game-port code is released under [The Unlicense](LICENSE). Third-party components keep their own licences; see [packaging/licenses](packaging/licenses).
 

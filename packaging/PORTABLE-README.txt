@@ -15,22 +15,29 @@ FIRST START
    Help & Options > Setup in the game, or hold Shift while opening the launcher.
 
 CONTROLS
-An Xbox controller is recommended. Keyboard: W accelerate, S brake, A/D steer,
-Space = A, Backspace = B, Enter = Start, Q = X, E = Y, Z = LB, C = RB.
-In menus Enter selects and Esc goes back; Esc pauses a race. The mouse works
-in the menus (hover, click, right click = back, wheel scrolls).
+Xbox, PlayStation, Nintendo and Steam Deck controllers work, with matching
+button icons. Keyboard: W accelerate, S brake, A/D steer, Space = A,
+Backspace = B, Enter = Start, Q = X, E = Y, Z = LB, C = RB. In menus Enter
+selects and Esc goes back; Esc pauses a race. The mouse works in the menus
+(hover, click, right click = back, wheel scrolls). Help & Options > Button
+Mapping changes the keys and controller buttons for each driving action
+(saved in resources\input-bindings.toml).
 
 SETTINGS
-Help & Options > Graphics: Display Mode, Window Resolution, Render Scale,
-Image Filter (Sharpen / FSR), Texture Filtering, Anti-aliasing, Aspect Ratio,
-Show FPS and FPS (experimental): 60 (default), 90 to 240, Unlimited or Display
-Refresh Rate; the game itself always runs at 60. The graphics API is chosen
-automatically (Direct3D 12 on NVIDIA and Intel, Vulkan on AMD, on Linux and
-Steam Deck); gpu = "d3d12" or "vulkan" in resources\outrun.toml picks one.
-Help & Options > Settings:
-the game's own options plus HUD (Original / Sharp / HD / Off), Vivid Colors,
-Contrast and Black Level. Rows marked "(restart)" apply after a restart, which
-the game offers. The original Xenos renderer can be used instead of the native
+Help & Options > Display: Display Mode, Window Resolution, Aspect Ratio (Auto,
+4:3, 16:9, 16:10, 21:9, 32:9), HUD Position, Show FPS, FPS (experimental): 60
+(default), 90 to 240, Unlimited or Display Refresh Rate (the game itself always
+runs at 60), Vivid Colors, Contrast and Black Level.
+Help & Options > Graphics: Render Scale, Image Filter (Sharpen / FSR), Texture
+Filtering, Anti-Aliasing, Reflections (Original / High / Ultra), HUD (Original /
+Sharp / HD / Off) and V-Sync.
+Help & Options > Settings: the game's own options plus Button Prompts and
+Controller Icons. The pause menu's Settings has HUD, HUD Position, Reflections
+and the two icon rows too. Rows marked "(restart)" apply after a restart, which
+the game offers. The graphics API is chosen automatically (Direct3D 12 on
+NVIDIA and Intel, Vulkan on AMD, on Linux and Steam Deck); gpu = "d3d12" or
+"vulkan" in resources\outrun.toml picks one. The game language is chosen on
+the setup screen. The original Xenos renderer can be used instead of the native
 one with gpu_native = false in resources\outrun.toml.
 
 MULTIPLAYER
