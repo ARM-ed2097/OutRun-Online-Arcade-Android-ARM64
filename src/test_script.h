@@ -55,6 +55,10 @@ inline std::atomic<bool> markRequested{false};  // (read by player_log.cpp)
 // keybind_*): input_bindings.cpp counts them as pressed, so Button Mapping's
 // race keys and key capture can be tested without sending keys to the desktop.
 inline std::array<std::atomic<bool>, 256> testKeys{};
+// "freeze=<name>": hold the game on its current frame and shoot it once per outrun_test_freeze_ai value
+// (native_gpu.cpp, at Swap: the script stops while the game takes no steps). Set name, then the flag.
+inline std::string freezeName;
+inline std::atomic<bool> freezeRequested{false};
 struct Step {
   double at;
   double until;  // end of the press; infinite for "+" holds
@@ -174,6 +178,13 @@ inline bool Read(rex::input::X_INPUT_STATE* state) {
         moved[i] = true;
         const size_t eq = s.button.find('=', 5);
         if (eq != std::string::npos) rex::cvar::SetFlagByName(s.button.substr(5, eq - 5), s.button.substr(eq + 1));
+      }
+      continue;
+    }
+    if (s.button.rfind("freeze=", 0) == 0) {
+      if (!moved[i] && now >= s.at) {
+        moved[i] = true;
+        if (!freezeRequested.load()) { freezeName = s.button.substr(7); freezeRequested = true; }
       }
       continue;
     }

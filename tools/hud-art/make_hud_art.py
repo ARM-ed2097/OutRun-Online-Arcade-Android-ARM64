@@ -3,22 +3,29 @@
 Draws new art for the race HUD's digits, labels, speedometer and gear strip at
 the size the renderer enlarges each HUD texture to (src/native_gpu.cpp
 hud::scale_for), and writes native/hud/<hash>.png (only the redrawn cells;
-everything else transparent) plus native/hud/cells.txt, the cell list
+everything else transparent) plus src/native_hud_cells.h, the cell list
 src/native_hud_table.h is made from.
 
 The game's own textures are read only to measure each cell: where its
 lettering sits (alpha box), its colours (fill bands top to bottom, outline,
-rim). No game pixels go into the output. Those textures are decoded dumps from
-a background run with gpu_native_log_hud = true (native_textures beside the
-exe, named <hash high 32 bits>_f<fmt>_<w>x<h>.bmp): game content, kept local.
+rim). No game pixels go into the output. They are decoded straight from the
+game's sprite files (sprite_sheets.py), so no game run is needed:
 
-    python tools/hud-art/make_hud_art.py <native_textures dir> [--preview <dir>]
+    python tools/hud-art/make_hud_art.py <assets\\Sprite dir> [--preview <dir>]
+
+writes every sheet's PNG (the four translated label sheets with Time, Total
+Time and Score in the game's other languages, the REV lamp's name in all five,
+the lit REV lamp, the ten cars' dials, the needle, the HUD, font, label and
+timer-bar sheets) and src/native_hud_cells.h. A PNG
+whose pixels come out the same is left alone ("unchanged").
 """
 import math
 import os
 import sys
 
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
+
+import sprite_sheets
 
 FONTS = r'C:\Windows\Fonts'
 ITALIC = os.path.join(FONTS, 'seguibli.ttf')   # Segoe UI Black Italic: the HUD's heavy italic
@@ -35,13 +42,6 @@ def scale_for(w, h):  # = hud::scale_for
     while k > 1 and w * k * h * k * 4 * 1.34 > 30.0 * 1024 * 1024:
         k -= 1
     return k
-
-
-def load_bmp(path):
-    b = open(path, 'rb').read()
-    w = int.from_bytes(b[18:22], 'little')
-    h = -int.from_bytes(b[22:26], 'little', signed=True)
-    return Image.frombytes('RGBA', (w, h), b[54:54 + w * h * 4], 'raw', 'BGRA')
 
 
 # ---- measuring a cell of the game's texture (upright: the HUD samples it flipped) ----
@@ -165,42 +165,45 @@ def styled_text(text, font_path, px, style, outline_frac=0.065, rim_frac=0.05):
     return img.crop(full), (core[0] - full[0], core[1] - full[1], core[2] - full[0], core[3] - full[1])
 
 
-def fit_into(canvas, art, box, k, align='center', cell=None):
+def fit_into(canvas, art, box, k, align='center', cell=None, squeeze=1.0):
     """Scales `art` (image, core box) so its lettering fills the height of `box`
     (the game's lettering, cell texels, upright) and places it there (at k
-    pixels per texel); the glow spills around it."""
+    pixels per texel); the glow spills around it. Lettering too wide for the box
+    is made smaller, but first narrower, down to `squeeze` of its width."""
     art, (cx0, cy0, cx1, cy1) = art
     x0, y0, x1, y1 = [v * k for v in box]
     f = (y1 - y0) / (cy1 - cy0)
+    fx = f
     if (cx1 - cx0) * f > (x1 - x0) * 1.08:  # wider than the original: fit the width instead
-        f = (x1 - x0) / (cx1 - cx0)
+        fx = (x1 - x0) / (cx1 - cx0)
     if cell and align == 'left':  # whole, shadow included, inside its cell
         room = cell[2] * k - x0 - k
-        if (art.width - cx0) * f > room:
-            f = room / (art.width - cx0)
-    a = art.resize((max(1, round(art.width * f)), max(1, round(art.height * f))), Image.LANCZOS)
-    core_w, core_h = (cx1 - cx0) * f, (cy1 - cy0) * f
+        if (art.width - cx0) * fx > room:
+            fx = room / (art.width - cx0)
+    f = min(f, fx / squeeze)
+    a = art.resize((max(1, round(art.width * fx)), max(1, round(art.height * f))), Image.LANCZOS)
+    core_w, core_h = (cx1 - cx0) * fx, (cy1 - cy0) * f
     left = x0 if align == 'left' else (x0 + x1) / 2 - core_w / 2
     top = (y0 + y1) / 2 - core_h / 2
-    canvas.alpha_composite(a, (round(left - cx0 * f), round(top - cy0 * f)))
+    canvas.alpha_composite(a, (round(left - cx0 * fx), round(top - cy0 * f)))
 
 
 class Sheet:
     """One HUD texture: an upright canvas at k x its size, flipped when saved."""
 
-    def __init__(self, dumps, hash_, w, h, name):
+    def __init__(self, hash_, w, h, name, tex):
         self.hash, self.name = hash_, name
         self.w, self.h = w, h
         self.k = scale_for(w, h)
-        path = [f for f in os.listdir(dumps) if f.upper().startswith(hash_[:8].upper())]
-        self.tex = load_bmp(os.path.join(dumps, path[0])) if path else None
+        self.tex = tex  # the game's texture as stored (sprite_sheets.decode), for measuring and previews
         self.canvas = Image.new('RGBA', (w * self.k, h * self.k), (0, 0, 0, 0))
         self.cells = []  # (x, y, w, h, flags) in stored texels
 
     def upright(self, x, y, w, h):
         return (x, self.h - y - h, x + w, self.h - y)
 
-    def glyph(self, x, y, w, h, text, font=ITALIC, race=True, style=None, align='center', size=1.0, **kw):
+    def glyph(self, x, y, w, h, text, font=ITALIC, race=True, style=None, align='center', size=1.0, squeeze=1.0,
+              **kw):
         """Redraws one lettering cell (stored texel rect) fitted to the game's alpha box."""
         cell = cell_image(self.tex, x, y, w, h)
         m = PALETTES[style] if isinstance(style, str) else style or measure(cell)
@@ -213,7 +216,7 @@ class Sheet:
             cx, cy, hw, hh = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2, (box[2] - box[0]) / 2 * size, (box[3] - box[1]) / 2 * size
             box = (cx - hw, cy - hh, cx + hw, cy + hh)
         art = styled_text(text, font, 256, m, **kw)
-        fit_into(self.canvas, art, box, self.k, align, (ux0, uy0, ux0 + w, uy0 + h))
+        fit_into(self.canvas, art, box, self.k, align, (ux0, uy0, ux0 + w, uy0 + h), squeeze)
         self.cells.append((x, y, w, h, REDRAWN | (RACE if race else 0)))
 
     def custom(self, x, y, w, h, draw, race=True):
@@ -229,8 +232,17 @@ class Sheet:
         self.cells.append((x, y, w, h, RACE))
 
     def save(self, preview=None):
+        """Writes the PNG unless the one there has the same pixels; returns 'wrote' or 'unchanged'."""
         os.makedirs(OUT, exist_ok=True)
-        self.canvas.transpose(Image.FLIP_TOP_BOTTOM).save(os.path.join(OUT, f'{self.hash}.png'), optimize=True)
+        path = os.path.join(OUT, f'{self.hash}.png')
+        art = self.canvas.transpose(Image.FLIP_TOP_BOTTOM)
+        done = 'wrote'
+        if os.path.exists(path):
+            with Image.open(path) as old:
+                if old.size == art.size and old.convert('RGBA').tobytes() == art.tobytes():
+                    done = 'unchanged'
+        if done == 'wrote':
+            art.save(path, optimize=True)
         if preview and self.tex:
             # The game's cells (enlarged, nearest) beside the new ones, upright: checking only.
             k = self.k
@@ -248,32 +260,52 @@ class Sheet:
                 pair.paste(base.crop(b).convert('RGB'), (b[2] - b[0] + 8, 0))
                 os.makedirs(preview, exist_ok=True)
                 pair.save(os.path.join(preview, f'{self.hash[:8]}_{x}_{y}.png'))
+        return done
 
 
 # ---- the speedometer, gear strip, timer bar ----
-def dial(img, k):
-    """The 0-100 dial (x100 rpm... as km/h x 10): tick ring, numerals, red zone.
-    k = 8: 1024 x 1024 for the game's 128 x 128 (the logo is not redrawn)."""
+# The cars' dials: hash -> car, last number (x100 rpm), ticks in the ring, and
+# where the ring turns amber and red (parts of the sweep; the same: no amber).
+# Measured on the game's own dials (sprite_sheets.py DIALS), which are otherwise
+# alike: the numbers and the emblem sit in the same places on all but the 365's.
+DIALS = {
+    'D7FE7762B5CC649B': ('Dino 246 GTS', 100, 42, 0.720, 0.773),
+    '62BEEDCD980ABD56': ('250 GTO', 100, 42, 0.746, 0.746),
+    '723DA8527F027E0F': ('288 GTO', 100, 42, 0.774, 0.774),
+    '1BC004066663BAB5': ('360 Spider', 100, 42, 0.855, 0.855),
+    'C383FBCFB48CA786': ('365 GTS/4 Daytona', 80, 34, 0.841, 0.985),
+    '79F57795CF5077A9': ('512 BB', 100, 42, 0.650, 0.692),
+    'A643C552A043DC19': ('F40', 100, 42, 0.776, 0.776),
+    '1EF05844465FA269': ('F50', 100, 42, 0.80, 0.86),
+    '3BDEF23D3AD5F100': ('Enzo Ferrari', 100, 42, 0.80, 0.80),
+    'D93EC6BC04097AB7': ('Testarossa', 100, 42, 0.671, 0.671),
+}
+
+
+def dial(img, k, top=100, n=42, amber=0.80, red=0.86):
+    """A rev counter (x100 rpm): tick ring, numerals 0 to `top`, amber and red zones.
+    k = 8: 1024 x 1024 for the game's 128 x 128."""
     s = img.width / 128.0
     d = ImageDraw.Draw(img)
     c = 64 * s
     d.ellipse([c - 47 * s, c - 47 * s, c + 47 * s, c + 47 * s], fill=(0, 0, 0, 150))
-    a0, a1, n = 108.0, 364.0, 42
+    a0, a1 = 108.0, 364.0
     for i in range(n):
         ang = math.radians(a0 + (a1 - a0) * i / (n - 1))
         t = i / (n - 1)
-        col = (255, 255, 255, 255) if t < 0.80 else (255, 170, 20, 255) if t < 0.86 else (230, 20, 40, 255)
+        col = (255, 255, 255, 255) if t < amber else (255, 170, 20, 255) if t < red else (230, 20, 40, 255)
         r, q = 47.5 * s, 2.3 * s
+        qt = q * (41 / (n - 1))  # fewer ticks are wider: the ring stays closed
         cx, cy = c + r * math.cos(ang), c + r * math.sin(ang)
         pts = [(cx + px * math.cos(ang) - py * math.sin(ang), cy + px * math.sin(ang) + py * math.cos(ang))
-               for px, py in ((-q, -q), (q, -q), (q, q), (-q, q))]
+               for px, py in ((-q, -qt), (q, -qt), (q, qt), (-q, qt))]
         d.polygon(pts, fill=(0, 0, 0, 90))
         d.line(pts + [pts[0]], fill=col, width=max(1, int(0.6 * s)), joint='curve')
     f = ImageFont.truetype(PLAIN, int(7.4 * s))
     f.set_variation_by_name('SemiBold')
     grey = (226, 228, 224, 255)
-    for v in range(0, 101, 10):
-        ang = math.radians(a0 + (a1 - a0) * v / 100.0)
+    for v in range(0, top + 1, 10):
+        ang = math.radians(a0 + (a1 - a0) * v / top)
         r = 36 * s - (2 * s if v == 100 else 0)
         d.text((c + r * math.cos(ang), c + r * math.sin(ang)), str(v), font=f, fill=grey, anchor='mm')
     d.text((c, c - 12.5 * s), '\u00d7100', font=ImageFont.truetype(PLAIN, int(6.6 * s)), fill=grey, anchor='mm')
@@ -333,15 +365,16 @@ def needle(img, k):
     img.alpha_composite(big.resize((W, H), Image.LANCZOS))
 
 
-def gear_strip(img, k):
-    """'123456' (the game's 82 x 18 strip): dark boxes, light numbers."""
+def gear_strip(img, k, gears=6):
+    """'123456' (the game's 82 x 18 strip): dark boxes, light numbers. The
+    5-speed cars' strip is as wide, its last place empty."""
     W, H = img.size
     d = ImageDraw.Draw(img)
     s = W / 82.0
     f = ImageFont.truetype(PLAIN, int(14 * s))
     f.set_variation_by_name('Bold')
     cw = W / 6
-    for i in range(6):
+    for i in range(gears):
         x0 = i * cw
         d.rounded_rectangle([x0 + 0.6 * s, 1 * s, x0 + cw - 0.6 * s, H - 1 * s], radius=int(1.6 * s),
                             fill=(30, 34, 40, 175))
@@ -350,6 +383,12 @@ def gear_strip(img, k):
 
 GEAR_GOLD = (255, 200, 40, 255)
 GEAR_EDGE = (214, 128, 16, 255)
+
+
+def gear_gold(img, k):
+    """Gold a texel past the current gear's number cells: the sampler's bilinear
+    edge then stays opaque, so no seam of the grey strip shows around it."""
+    ImageDraw.Draw(img).rectangle([0, 0, img.width, img.height], fill=GEAR_GOLD)
 
 
 def gear_digit(n):
@@ -434,20 +473,124 @@ def timer_bar(img, k):
     img.alpha_composite(bar, (int(32 * s), int(cy - bar.height / 2)))
 
 
-def main():
-    dumps = sys.argv[1]
-    preview = sys.argv[sys.argv.index('--preview') + 1] if '--preview' in sys.argv else None
-    sheets = []
+def shade(img, k, colour):
+    """Fills `img` from colour(x, y) -> (r, g, b, alpha 0-1), x and y in texels."""
+    px = img.load()
+    for y in range(img.height):
+        for x in range(img.width):
+            r, g, b, a = colour((x + 0.5) / k, (y + 0.5) / k)
+            px[x, y] = (round(r), round(g), round(b), round(255 * a))
 
-    s = Sheet(dumps, '1EF05844465FA269', 128, 128, 'speedometer dial')
-    s.custom(0, 0, 128, 128, dial)
-    sheets.append(s)
-    s = Sheet(dumps, '97FFAFBB9F525669', 16, 128, 'speedometer needle')
+
+def unit(v):
+    return max(0.0, min(1.0, v))
+
+
+def rev_lamp_off(img, k):
+    """The REV lamp unlit (30 x 30): dark glass, lighter at the top left, in a
+    light rim; see-through as the game's (0.73) but for the rim."""
+    def colour(x, y):
+        d = math.dist((x, y), (14.5, 15))
+        rim = unit((d - 12.4) * k + 0.5)
+        glass = 10 + 125 * unit(1 - math.dist((x, y), (8.5, 8.5)) / 13) ** 1.4
+        v = glass + (242 - glass) * rim
+        return v, v, v, unit((14 - d) * k + 0.5) * (0.73 + 0.2 * rim)
+    shade(img, k, colour)
+
+
+def rev_lamp_lit(img, k):
+    """The REV lamp lit (64 x 64, drawn over the unlit one): the red glass with
+    its glow around it, where the game has them."""
+    def colour(x, y):
+        d = math.dist((x, y), (29.5, 40.5))
+        glass = unit((9.9 - d) * k + 0.5)
+        shine = 0.55 * unit(1 - math.dist((x, y), (25.5, 36.5)) / 6.5) ** 1.5
+        edge = 0.22 * unit(1 - abs(d - 9.2) / 0.9)
+        g, b = [c + (255 - c) * max(shine, edge) for c in (42, 4)]
+        glow = unit((19 - d) / 9.1) ** 1.5 * 0.9
+        return 255, 20 + (g - 20) * glass, b * glass, glow + (1 - glow) * glass
+    shade(img, k, colour)
+
+
+# What the lamp is called: language -> its sheet (hashes: src/native_hud_table.h), the game's word.
+REV = {
+    'E': ('ED74516E980E98A6', 'REV'),
+    'G': ('95B31C36FB676523', 'DRZ'),
+    'S': ('3F51225BCF2783CE', 'REV'),
+    'F': ('480CD1E0C3D9BCD1', 'T/M'),
+    'I': ('F34B6316293DA6F0', 'Giri'),
+}
+
+
+def rev_sheet(sprites, language):
+    hash_, word = REV[language]
+    name = 'REV sheet' if language == 'E' else f'REV sheet ({sprite_sheets.LANGUAGES[language]})'
+    s = Sheet(hash_, *game_sheet(sprites, REV['E'][0], name, language))
+    s.glyph(420, 178, 46, 22, word, font=BOLD_ITALIC, style='label', outline_frac=0.055)
+    return s
+
+
+TOTAL_TIME, SCORE, TIME = (0, 332, 126, 26), (330, 332, 72, 26), (402, 332, 62, 26)
+
+
+def label_sheet(s, total_time, score, time, squeeze=1.0):
+    for cell, text in ((TOTAL_TIME, total_time), (SCORE, score), (TIME, time)):
+        s.glyph(*cell, text, font=BOLD_ITALIC, align='left', style='label', outline_frac=0.055, squeeze=squeeze)
+    s.custom(940, 380, 82, 18, gear_strip)
+    s.custom(894, 497, 72, 12, gear_gold)
+    for i, n in enumerate((5, 4, 3, 2, 1)):
+        s.custom(895 + 14 * i, 498, 14, 10, gear_digit(n))
+    return s
+
+
+# The label sheets of the game's other languages (their hashes: src/native_hud_table.h)
+# and its own words on them. The game sets the long ones in narrower lettering.
+TRANSLATED = {
+    'G': ('E31B344EF9C5A4DA', 'Gesamtzeit', 'Leistung', 'Zeit'),
+    'S': ('49D9808B3F4A9F6F', 'Tiempo total', 'Puntuaci\u00f3n', 'Tiempo'),
+    'F': ('2BF85DE5D975ABF1', 'Temps Total', 'Score', 'Temps'),
+    'I': ('90174EF0D32F4827', 'Tempo Totale', 'Punteggio', 'Tempo'),
+}
+
+
+def game_sheet(sprites, hash_, name, language='E'):
+    """Sheet() arguments after the hash, with the game's texture (sprite_sheets.SHEETS, English hash) decoded whole."""
+    _, _, w, h, _, bc = sprite_sheets.SHEETS[hash_]
+    tex = sprite_sheets.decode(sprite_sheets.sheet_bytes(sprites, hash_, language), w, h, bc, [(0, 0, w, h)])
+    return w, h, name, tex
+
+
+def translated_labels(sprites):
+    sheets = []
+    for language, (hash_, *words) in TRANSLATED.items():
+        name = f'label sheet ({sprite_sheets.LANGUAGES[language]})'
+        sheets.append(label_sheet(Sheet(hash_, *game_sheet(sprites, 'FBB0D9D26BAA003A', name, language)), *words,
+                                  squeeze=0.7))
+    return sheets
+
+
+def dial_sheets(sprites):
+    sheets = []
+    for hash_, (car, *look) in DIALS.items():
+        tex = sprite_sheets.decode(sprite_sheets.dial_bytes(sprites, hash_), 128, 128, 'BC3', [(0, 0, 128, 128)])
+        s = Sheet(hash_, 128, 128, f'speedometer dial ({car})', tex)
+        s.custom(0, 0, 128, 128, lambda img, k, look=look: dial(img, k, *look))
+        sheets.append(s)
+    return sheets
+
+
+def main():
+    preview = sys.argv[sys.argv.index('--preview') + 1] if '--preview' in sys.argv else None
+    sprites = sys.argv[1]
+    sheets = dial_sheets(sprites)
+
+    tex = sprite_sheets.decode(sprite_sheets.needle_bytes(sprites), 16, 128, 'BC3', [(0, 0, 16, 128)])
+    s = Sheet('97FFAFBB9F525669', 16, 128, 'speedometer needle', tex)
     s.custom(0, 0, 16, 128, needle)
     sheets.append(s)
 
     # HUD sheet: Time's big gold digits, speed digits (gold), blue digits, km/h, pink digits.
-    s = Sheet(dumps, '92F50FBE36F99AC3', 512, 512, 'HUD sheet')
+    s = Sheet('92F50FBE36F99AC3', *game_sheet(sprites, '92F50FBE36F99AC3', 'HUD sheet'))
     big = [(64, 0, '9'), (122, 0, '8'), (180, 0, '7'), (238, 0, '6'), (296, 0, '5'), (354, 0, '4'), (412, 0, '3'),
            (0, 64, '2'), (58, 64, '1'), (116, 64, '0')]
     for x, y, t in big:
@@ -463,10 +606,20 @@ def main():
     for i, t in enumerate('987654'):
         s.glyph(288 + 24 * i, 444, 24, 24, t, style='pink')
     s.custom(422, 64, 62, 50, course_icon)
+    s.custom(310, 414, 30, 30, rev_lamp_off)
+    sheets.append(s)
+
+    # The REV lamp (manual gears): its name, and lit. The left half of its own texture
+    # is an older name and lamp no race has been seen to draw: only cleared.
+    sheets.append(rev_sheet(sprites, 'E'))
+    tex = sprite_sheets.decode(sprite_sheets.rev_lamp_bytes(sprites), 128, 64, 'BC2', [(0, 0, 128, 64)])
+    s = Sheet(sprite_sheets.REV_LAMP, 128, 64, 'REV lamp lit', tex)
+    s.custom(64, 0, 64, 64, rev_lamp_lit)
+    s.clear_only(0, 0, 64, 64)
     sheets.append(s)
 
     # Font sheet: Total Time and Score digits (white), blue and pink digits, the ' and ".
-    s = Sheet(dumps, '4D23944303D91F91', 512, 512, 'font sheet')
+    s = Sheet('4D23944303D91F91', *game_sheet(sprites, '4D23944303D91F91', 'font sheet'))
     for i, t in enumerate('9876543210'):
         s.glyph(72 + 24 * i, 255, 24, 24, t, style='white')
     for i, t in enumerate('9876543'):
@@ -479,24 +632,18 @@ def main():
     s.glyph(72, 231, 24, 24, '\u2019', style='white', outline_frac=0.06)
     s.custom(463, 279, 18, 22, gear_frame)
     s.custom(487, 301, 14, 14, course_dot)
+    # The 5-speed cars' gear strip and the 6-speed cars' highlighted 6 are here, not on the label sheet.
+    s.custom(327, 301, 82, 18, lambda img, k: gear_strip(img, k, 5))
+    s.custom(472, 438, 15, 12, gear_gold)  # as under the label sheet's numbers; another sprite starts at 487
+    s.custom(473, 439, 14, 10, gear_digit(6))
     sheets.append(s)
 
     # Label sheet: Total Time / Score / Time labels, gear strip, gear numbers.
-    s = Sheet(dumps, 'FBB0D9D26BAA003A', 1024, 512, 'label sheet')
-    s.glyph(0, 332, 126, 26, 'Total Time', font=BOLD_ITALIC, align='left', style='label', outline_frac=0.055)
-    s.glyph(330, 332, 72, 26, 'Score', font=BOLD_ITALIC, align='left', style='label', outline_frac=0.055)
-    s.glyph(402, 332, 62, 26, 'Time', font=BOLD_ITALIC, align='left', style='label', outline_frac=0.055)
-    s.custom(940, 380, 82, 18, gear_strip)
-    # Gold a texel past the numbers' cells too: the sampler's bilinear edge then
-    # stays opaque, so no seam of the grey strip shows around the current gear.
-    s.custom(894, 497, 72, 12, lambda img, k: ImageDraw.Draw(img).rectangle([0, 0, img.width, img.height],
-                                                                             fill=GEAR_GOLD))
-    for i, n in enumerate((5, 4, 3, 2, 1)):
-        s.custom(895 + 14 * i, 498, 14, 10, gear_digit(n))
-    sheets.append(s)
+    sheets.append(label_sheet(Sheet('FBB0D9D26BAA003A', *game_sheet(sprites, 'FBB0D9D26BAA003A', 'label sheet')),
+                              'Total Time', 'Score', 'Time'))
 
     # Timer bars sheet: the bar under Time / Total Time.
-    s = Sheet(dumps, '21D36C6DC75459AC', 512, 512, 'timer bars')
+    s = Sheet('21D36C6DC75459AC', *game_sheet(sprites, '21D36C6DC75459AC', 'timer bars'))
     s.custom(252, 378, 158, 34, timer_bar)
     sheets.append(s)
 
@@ -506,7 +653,7 @@ def main():
              '// and those only races draw (kRace). Stored texels.', '#pragma once', '',
              'const std::vector<std::pair<uint64_t, std::vector<Rect>>> kCells = {']
     for s in sheets:
-        s.save(preview)
+        print(s.save(preview), s.hash, s.name)
         lines.append(f'    {{0x{s.hash}ull, {{  // {s.name}')
         for (x, y, w, h, f) in s.cells:
             lines.append(f'        {{{x}, {y}, {w}, {h}, {f}}},')
@@ -514,7 +661,9 @@ def main():
     lines.append('};')
     with open(os.path.join(ROOT, 'src', 'native_hud_cells.h'), 'w', newline='\r\n') as out:
         out.write('\n'.join(lines) + '\n')
-    print('wrote', len(sheets), 'sheets to', OUT)
+    # Their cells are the English sheet's (native_hud_table.h).
+    for s in translated_labels(sprites) + [rev_sheet(sprites, language) for language in sprite_sheets.LANGUAGES]:
+        print(s.save(preview), s.hash, s.name)
 
 
 if __name__ == '__main__':

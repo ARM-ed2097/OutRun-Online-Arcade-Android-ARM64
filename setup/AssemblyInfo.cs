@@ -2,5 +2,5 @@ using System.Reflection;
 [assembly: AssemblyTitle("OutRun Online Arcade")]
 [assembly: AssemblyProduct("OutRun Online Arcade PC")]
 [assembly: AssemblyDescription("Portable launcher and game-package importer")]
-[assembly: AssemblyVersion("0.9.3.2")]
-[assembly: AssemblyFileVersion("0.9.3.2")]
+[assembly: AssemblyVersion("0.9.3.3")]
+[assembly: AssemblyFileVersion("0.9.3.3")]

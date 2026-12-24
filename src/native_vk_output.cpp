@@ -123,7 +123,12 @@ struct Output {
   VkRenderPass render_pass = VK_NULL_HANDLE;
   VkPipeline pipeline = VK_NULL_HANDLE;
   // Framebuffers per guest output image (the presenter keeps a few in turn).
-  std::unordered_map<uint64_t, std::pair<VkImageView, VkFramebuffer>> framebuffers;
+  struct Framebuffer {
+    VkImageView view;
+    VkFramebuffer fb;
+    uint32_t w, h;
+  };
+  std::unordered_map<uint64_t, Framebuffer> framebuffers;
   uint32_t ramp[256] = {};
 } out;
 
@@ -331,29 +336,30 @@ void wait_slot(uint32_t k) {
   out.submitted[k] = false;
 }
 
-VkFramebuffer framebuffer_for(uint64_t version, VkImageView view) {
-  if (const auto it = out.framebuffers.find(version); it != out.framebuffers.end() && it->second.first == view)
-    return it->second.second;
+VkFramebuffer framebuffer_for(uint64_t version, VkImageView view, uint32_t w, uint32_t h) {
+  if (const auto it = out.framebuffers.find(version);
+      it != out.framebuffers.end() && it->second.view == view && it->second.w == w && it->second.h == h)
+    return it->second.fb;
   const VulkanDevice::Functions& dfn = out.device->functions();
   const VkDevice dev = out.device->device();
   if (out.framebuffers.size() >= VulkanPresenter::kMaxActiveGuestOutputImageVersions + 2) {
     // Older images are gone: once nothing of ours is in flight, drop their framebuffers.
     for (uint32_t i = 0; i < kSlots; ++i) wait_slot(i);
-    for (auto& [v, f] : out.framebuffers) dfn.vkDestroyFramebuffer(dev, f.second, nullptr);
+    for (auto& [v, f] : out.framebuffers) dfn.vkDestroyFramebuffer(dev, f.fb, nullptr);
     out.framebuffers.clear();
   }
   VkFramebufferCreateInfo fi{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
   fi.renderPass = out.render_pass;
   fi.attachmentCount = 1;
   fi.pAttachments = &view;
-  fi.width = out.w;
-  fi.height = out.h;
+  fi.width = w;
+  fi.height = h;
   fi.layers = 1;
   VkFramebuffer fb = VK_NULL_HANDLE;
   if (dfn.vkCreateFramebuffer(dev, &fi, nullptr, &fb) != VK_SUCCESS) return VK_NULL_HANDLE;
   if (const auto it = out.framebuffers.find(version); it != out.framebuffers.end())
-    dfn.vkDestroyFramebuffer(dev, it->second.second, nullptr);  // (a stale one of the same version: not in flight)
-  out.framebuffers[version] = {view, fb};
+    dfn.vkDestroyFramebuffer(dev, it->second.fb, nullptr);  // (a stale one of the same version: not in flight)
+  out.framebuffers[version] = {view, fb, w, h};
   return fb;
 }
 
@@ -449,11 +455,14 @@ bool Present(uint32_t k, const OutputSettings& settings) {
     range.size = VK_WHOLE_SIZE;
     dfn.vkFlushMappedMemoryRanges(dev, 1, &range);
   }
-  return out.presenter->RefreshGuestOutput(out.w, out.h, out.w, out.h,
-                                           [k, &settings, &dfn, dev](rex::ui::Presenter::GuestOutputRefreshContext& context) {
+  // (The picture's own size: smaller than Setup's when scaled to the window, native_gpu.cpp vk_fit_size.)
+  const uint32_t w = settings.width && settings.width <= out.w ? settings.width : out.w;
+  const uint32_t h = settings.height && settings.height <= out.h ? settings.height : out.h;
+  return out.presenter->RefreshGuestOutput(w, h, w, h,
+                                           [k, w, h, &settings, &dfn, dev](rex::ui::Presenter::GuestOutputRefreshContext& context) {
     auto& c = static_cast<VulkanPresenter::VulkanGuestOutputRefreshContext&>(context);
     context.SetIs8bpc(true);
-    const VkFramebuffer fb = framebuffer_for(c.image_version(), c.image_view());
+    const VkFramebuffer fb = framebuffer_for(c.image_version(), c.image_view(), w, h);
     if (!fb) return false;
     const VkCommandBuffer cmd = out.cmd[k];  // (finished: Staging waited; begin resets it)
     VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
@@ -462,15 +471,15 @@ bool Present(uint32_t k, const OutputSettings& settings) {
     VkRenderPassBeginInfo rb{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
     rb.renderPass = out.render_pass;
     rb.framebuffer = fb;
-    rb.renderArea.extent = {out.w, out.h};
+    rb.renderArea.extent = {w, h};
     dfn.vkCmdBeginRenderPass(cmd, &rb, VK_SUBPASS_CONTENTS_INLINE);
     dfn.vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, out.pipeline);
-    VkViewport viewport{0.0f, 0.0f, float(out.w), float(out.h), 0.0f, 1.0f};
+    VkViewport viewport{0.0f, 0.0f, float(w), float(h), 0.0f, 1.0f};
     dfn.vkCmdSetViewport(cmd, 0, 1, &viewport);
-    VkRect2D scissor{{0, 0}, {out.w, out.h}};
+    VkRect2D scissor{{0, 0}, {w, h}};
     dfn.vkCmdSetScissor(cmd, 0, 1, &scissor);
     dfn.vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, out.layout, 0, 1, &out.set[k], 0, nullptr);
-    const PushConstants pc{out.w, uint32_t(out.pixel_bytes / 4), settings.mode, settings.black_level,
+    const PushConstants pc{w, uint32_t(out.pixel_bytes / 4), settings.mode, settings.black_level,
                            settings.contrast, settings.saturation, settings.highlight_scale,
                            {settings.highlight[0], settings.highlight[1], settings.highlight[2], settings.highlight[3]}};
     dfn.vkCmdPushConstants(cmd, out.layout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(pc), &pc);

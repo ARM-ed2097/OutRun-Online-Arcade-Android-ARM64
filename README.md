@@ -32,6 +32,7 @@ Free and open-source.
 - **Aspect ratio:** Auto, 4:3, 16:9, 16:10, 21:9 or 32:9; ultrawide screens show more to the sides, with the HUD at the screen edges or in the centre
 - **Car reflections:** Original (Xbox 360), High or Ultra
 - **HUD:** Original, Sharp, HD (redrawn at high resolution) or Off, also from the pause menu
+- **Vehicle Detail** (Original, High, Ultra): traffic cars keep their detailed models and cast shadows further away
 - **Picture settings:** vivid colours, contrast and black level
 - **Shader cache:** shaders are prepared once on your PC so races start smoothly
 
@@ -161,6 +162,7 @@ The log already lists your system, graphics card, driver and settings. Setup won
 - Extract-STFS / Velocity – Xbox 360 package (STFS) layout used by the importer.
 - [darkuni/outrun-arcade-recomp](https://github.com/darkuni/outrun-arcade-recomp) (MIT) – Fixes for a startup crash, sound start latency and cut-off sounds.
 - [Kenney's Input Prompts](https://kenney.nl/assets/input-prompts) (CC0) – Controller and keyboard button icons.
+- [ncnn](https://github.com/Tencent/ncnn) (BSD-3, with glslang), [stb](https://github.com/nothings/stb) (public domain) and [PBRify_UpscalerSPANV4](https://github.com/Kim2091/PBRify_Remix) by Kim2091 (CC0) – Textures: AI upscaling made on your own PC, texture dumps and texture packs.
 - [naymapl](https://github.com/naymapl) – macOS (Apple Silicon) port.
 
 The project's own game-port code is released under [The Unlicense](LICENSE). Third-party components keep their own licences; see [packaging/licenses](packaging/licenses).

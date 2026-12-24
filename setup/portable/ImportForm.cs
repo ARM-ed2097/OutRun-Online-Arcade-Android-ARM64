@@ -16,7 +16,7 @@ namespace Outrun.Setup {
         readonly PackagePanel drop=new PackagePanel();
         readonly ToolTip tips=new ToolTip();
         readonly ImportProgress progress=new ImportProgress();
-        readonly CheckBox fullscreen=new CheckBox(),desktop=new CheckBox();
+        readonly CheckBox fullscreen=new CheckBox(),desktop=new CheckBox(),wheel=new CheckBox();
         bool startedFullscreen;  // as the game starts now (pc-settings.toml / outrun.toml)
         readonly ComboBox language=new ComboBox();
         // Game language rows: the Xbox 360 language ids the game's files hold (PortableGame.LanguageIds).
@@ -42,7 +42,7 @@ namespace Outrun.Setup {
             this.game=game;initial=input;this.preview=preview;
             SuspendLayout();Text="OutRun Online Arcade";AutoScaleDimensions=new SizeF(96,96);AutoScaleMode=AutoScaleMode.Dpi;
             Font=new Font("Segoe UI",10);BackColor=CoastPalette.Paper;ForeColor=CoastPalette.Ink;
-            ClientSize=new Size(960,740);FormBorderStyle=FormBorderStyle.FixedDialog;MaximizeBox=false;StartPosition=FormStartPosition.CenterScreen;
+            ClientSize=new Size(960,796);FormBorderStyle=FormBorderStyle.FixedDialog;MaximizeBox=false;StartPosition=FormStartPosition.CenterScreen;
             Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);
             Controls.Add(new CoastScene{Location=Point.Empty,Size=new Size(960,236)});
             Controls.Add(new Label{Text="01   GAME PACKAGE",Location=new Point(28,258),Size=new Size(564,25),Font=new Font("Segoe UI",11,FontStyle.Bold)});
@@ -60,15 +60,18 @@ namespace Outrun.Setup {
             language.DropDownStyle=ComboBoxStyle.DropDownList;language.Location=new Point(630,436);language.Size=new Size(302,28);language.AccessibleName="Game language";
             language.Items.AddRange(LanguageNames);language.SelectedIndex=Math.Max(0,Array.IndexOf(LanguageRows,game.Language));Controls.Add(language);
             Controls.Add(new Label{Text="Menus, text and voices. English is the default.",Location=new Point(630,468),Size=new Size(281,22),Font=new Font("Segoe UI",9),ForeColor=CoastPalette.Muted});
-            Controls.Add(new Label{Text="03   SAVE & USER DATA",Location=new Point(28,508),Size=new Size(904,25),Font=new Font("Segoe UI",11,FontStyle.Bold),UseMnemonic=false});
-            var dataPanel=new Panel{Location=new Point(28,540),Size=new Size(904,56),BackColor=Color.White};
+            // Steering wheel (pc-settings.toml outrun_wheel, src/wheel_input.h): off unless ticked here.
+            wheel.Text="Steering wheel (T598 + TH8A)";wheel.Checked=game.Wheel;wheel.Location=new Point(630,500);wheel.Size=new Size(302,30);wheel.AccessibleName="Steering wheel";Controls.Add(wheel);
+            Controls.Add(new Label{Text="With force feedback. Off by default.",Location=new Point(651,528),Size=new Size(281,22),Font=new Font("Segoe UI",9),ForeColor=CoastPalette.Muted});
+            Controls.Add(new Label{Text="03   SAVE & USER DATA",Location=new Point(28,564),Size=new Size(904,25),Font=new Font("Segoe UI",11,FontStyle.Bold),UseMnemonic=false});
+            var dataPanel=new Panel{Location=new Point(28,596),Size=new Size(904,56),BackColor=Color.White};
             dataPanel.Paint+=(s,e)=>{using(var pen=new Pen(Color.FromArgb(182,204,202)))e.Graphics.DrawRectangle(pen,0,0,dataPanel.Width-1,dataPanel.Height-1);};
             Controls.Add(dataPanel);
             dataPath.Location=new Point(16,17);dataPath.Size=new Size(560,24);dataPath.BackColor=Color.White;dataPath.Font=new Font("Segoe UI",9.5f);dataPath.AccessibleName="Save and user data folder";dataPanel.Controls.Add(dataPath);
             ButtonStyle(dataBrowse,"Browse folder",new Rectangle(592,9,170,38),false);dataBrowse.BackColor=Color.White;dataPanel.Controls.Add(dataBrowse);
             ButtonStyle(dataDefault,"Default",new Rectangle(770,9,118,38),false);dataDefault.BackColor=Color.White;dataPanel.Controls.Add(dataDefault);
-            Controls.Add(new Label{Text="Default keeps saves in this game's resources\\userdata folder. Existing saves are copied when you change it, never moved.",Location=new Point(28,600),Size=new Size(904,20),Font=new Font("Segoe UI",9),ForeColor=CoastPalette.Muted,UseMnemonic=false});
-            var footer=new Panel{Location=new Point(0,624),Size=new Size(960,116),BackColor=CoastPalette.Ink};Controls.Add(footer);
+            Controls.Add(new Label{Text="Default keeps saves in this game's resources\\userdata folder. Existing saves are copied when you change it, never moved.",Location=new Point(28,656),Size=new Size(904,20),Font=new Font("Segoe UI",9),ForeColor=CoastPalette.Muted,UseMnemonic=false});
+            var footer=new Panel{Location=new Point(0,680),Size=new Size(960,116),BackColor=CoastPalette.Ink};Controls.Add(footer);
             statusTitle.Text="Select your game package";statusTitle.Location=new Point(28,19);statusTitle.Size=new Size(557,27);statusTitle.Font=new Font("Segoe UI",12,FontStyle.Bold);statusTitle.ForeColor=Color.White;footer.Controls.Add(statusTitle);
             status.Text="Play unlocks after the game files are imported.";status.Location=new Point(28,50);status.Size=new Size(557,39);status.Font=new Font("Segoe UI",9);status.ForeColor=Color.FromArgb(192,219,219);status.AutoEllipsis=true;footer.Controls.Add(status);
             details.Text="View details";details.Location=new Point(28,90);details.Size=new Size(200,23);details.Font=new Font("Segoe UI",9);details.LinkColor=Color.FromArgb(255,210,99);details.Visible=false;details.LinkClicked+=(s,e)=>MessageBox.Show(this,status.Text,"OutRun setup",MessageBoxButtons.OK,MessageBoxIcon.Information);footer.Controls.Add(details);
@@ -87,7 +90,7 @@ namespace Outrun.Setup {
             };
             dataDefault.Click+=(s,e)=>ShowUserData(game.DefaultUserData);
             userData=game.UserData;ShowUserData(userData);
-            play.Click+=(s,e)=>{try{game.SetUserData(userData);game.SetLanguage(LanguageRows[Math.Max(0,language.SelectedIndex)]);if(fullscreen.Checked!=startedFullscreen)game.SetFullscreen(fullscreen.Checked);game.ApplyExtras(false,desktop.Checked);game.Launch();Close();}catch(Exception ex){SetStatus("Couldn't start the game",ex.Message,true);}};
+            play.Click+=(s,e)=>{try{game.SetUserData(userData);game.SetLanguage(LanguageRows[Math.Max(0,language.SelectedIndex)]);game.SetWheel(wheel.Checked);if(fullscreen.Checked!=startedFullscreen)game.SetFullscreen(fullscreen.Checked);game.ApplyExtras(false,desktop.Checked);game.Launch();Close();}catch(Exception ex){SetStatus("Couldn't start the game",ex.Message,true);}};
             EnableDrop(this);
             FormClosing+=(s,e)=>{if(busy){closeRequested=true;if(cancellation!=null)cancellation.Cancel();e.Cancel=true;}};
             Shown+=async(s,e)=>{
@@ -111,7 +114,7 @@ namespace Outrun.Setup {
         void ShowUserData(string path){userData=path;bool isDefault=game.IsDefaultUserData(path);dataPath.Prefix=isDefault?"DEFAULT":"CUSTOM";dataPath.Text=path;dataPath.ForeColor=CoastPalette.Ink;dataPath.AccessibleDescription=path;dataPath.Invalidate();tips.SetToolTip(dataPath,path);dataDefault.Enabled=!busy&&!isDefault;}
         void EnableDrop(Control control){control.AllowDrop=true;control.DragEnter+=(s,e)=>{if(!busy&&browse.Enabled&&e.Data.GetDataPresent(DataFormats.FileDrop)){e.Effect=DragDropEffects.Copy;drop.DragActive=true;drop.Invalidate();}};control.DragLeave+=(s,e)=>{drop.DragActive=false;drop.Invalidate();};control.DragDrop+=async(s,e)=>{drop.DragActive=false;drop.Invalidate();if(busy||!browse.Enabled||!e.Data.GetDataPresent(DataFormats.FileDrop))return;var paths=(string[])e.Data.GetData(DataFormats.FileDrop);if(paths.Length!=1){SetStatus("Choose one package","Drop one package or folder at a time.",true);return;}await SelectInput(paths[0]);};foreach(Control child in control.Controls)EnableDrop(child);}
         internal void RefreshReady(){ApplyReady(game.Ready());}
-        void ApplyReady(bool isReady){ready=isReady;browse.Enabled=!busy&&!ready;play.Enabled=!busy&&ready;cancel.Visible=busy&&cancellation!=null;progress.Visible=busy;fullscreen.Enabled=desktop.Enabled=language.Enabled=dataBrowse.Enabled=!busy;dataDefault.Enabled=!busy&&userData!=null&&!game.IsDefaultUserData(userData);if(ready){progress.Value=100;hint.Text="Game files ready";packageNote.Text="Imported and validated. No package needed next time.";if(package.Text=="Your original package stays untouched.")package.Text="Game files are stored in resources.";SetStatus("Ready to play","Choose your preferences, then click Play.",false);}}
+        void ApplyReady(bool isReady){ready=isReady;browse.Enabled=!busy&&!ready;play.Enabled=!busy&&ready;cancel.Visible=busy&&cancellation!=null;progress.Visible=busy;fullscreen.Enabled=desktop.Enabled=language.Enabled=wheel.Enabled=dataBrowse.Enabled=!busy;dataDefault.Enabled=!busy&&userData!=null&&!game.IsDefaultUserData(userData);if(ready){progress.Value=100;hint.Text="Game files ready";packageNote.Text="Imported and validated. No package needed next time.";if(package.Text=="Your original package stays untouched.")package.Text="Game files are stored in resources.";SetStatus("Ready to play","Choose your preferences, then click Play.",false);}}
         void Report(int value,string text){if(IsDisposed||!IsHandleCreated)return;BeginInvoke((Action)(()=>{if(!acceptReports||!busy||cancellation==null||cancellation.IsCancellationRequested)return;progress.Indeterminate=false;progress.Value=value;hint.Text=value>=95?"Finishing import":"Importing your game";SetStatus(value>=95?"Finishing import":"Importing game files  ·  "+value+"%",text,false);cancel.Enabled=value<95;}));}
         async Task Run(Action operation,string title="Checking game package") {
             if(busy)return;busy=true;acceptReports=true;cancellation=new CancellationTokenSource();ApplyReady(false);cancel.Enabled=true;progress.Value=0;progress.Indeterminate=true;hint.Text=title;SetStatus(title,"Please wait. You can cancel before the final step.",false);
@@ -143,7 +146,7 @@ namespace Outrun.Setup {
         internal void Preview(string state) {
             if(state!="ready"&&state!="empty")package.Text="D:\\Xbox 360\\OutRun Online Arcade\\58410968";
             if(state=="selected"){hint.Text="Package selected";SetStatus("Package selected","Checking compatibility before importing game files.",false);}
-            if(state=="validation"||state=="progress"){browse.Enabled=false;fullscreen.Enabled=desktop.Enabled=language.Enabled=false;progress.Visible=true;progress.Value=state=="progress"?67:0;cancel.Enabled=true;cancel.Visible=true;hint.Text=state=="progress"?"Importing your game":"Checking game package";SetStatus(state=="progress"?"Importing game files  ·  67%":"Checking game package",state=="progress"?"Copying validated game files into this portable folder.":"Checking the package against this version of OutRun.",false);}
+            if(state=="validation"||state=="progress"){browse.Enabled=false;fullscreen.Enabled=desktop.Enabled=language.Enabled=wheel.Enabled=false;progress.Visible=true;progress.Value=state=="progress"?67:0;cancel.Enabled=true;cancel.Visible=true;hint.Text=state=="progress"?"Importing your game":"Checking game package";SetStatus(state=="progress"?"Importing game files  ·  67%":"Checking game package",state=="progress"?"Copying validated game files into this portable folder.":"Checking the package against this version of OutRun.",false);}
             if(state=="complete"){browse.Enabled=false;progress.Value=100;play.Enabled=true;hint.Text="Game files ready";packageNote.Text="Imported and validated. No package needed next time.";SetStatus("Ready to play","Choose your preferences, then click Play.",false);}
             if(state=="error"){hint.Text="Package needs attention";SetStatus("Incompatible game package","Choose OutRun Online Arcade version 0.0.1.5. Your original package has not been changed.",true);}
         }

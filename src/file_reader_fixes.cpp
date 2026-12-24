@@ -33,6 +33,7 @@
 #include <cstring>
 #include <cstdint>
 #include <mutex>
+#include <string>
 
 REXCVAR_DEFINE_BOOL(outrun_reader_one_at_a_time, true, "OutRun",
                     "File reader: one thread at a time opens a file or asks for a read (two loading threads "
@@ -57,14 +58,18 @@ int32_t Index(uint32_t object) {
 }
 }  // namespace
 
+void OpenTimed(std::chrono::steady_clock::time_point start);  // (test timing, below)
+
 REX_HOOK_RAW(sub_820FF920) {
   const bool serial = REXCVAR_GET(outrun_reader_one_at_a_time);
   std::unique_lock<std::mutex> lock(g_open_mutex, std::defer_lock);
   if (serial) lock.lock();
   if (g_opening.fetch_add(1) > 0 && Log())
     REXLOG_WARN("File reader: two threads opening a file at the same moment");
+  const auto open_start = std::chrono::steady_clock::now();
   __imp__sub_820FF920(ctx, base);
   g_opening.fetch_sub(1);
+  OpenTimed(open_start);
   const uint32_t object = ctx.r3.u32;  // (0: not opened, or still pending on the game's opener thread)
   const int32_t i = Index(object);
   if (i < 0) return;
@@ -115,18 +120,113 @@ REXCVAR_DEFINE_DOUBLE(outrun_stream_min_ms, 5.0, "OutRun",
                       "Stage streaming: time each frame may spend loading the next stage however long the "
                       "frame took already (slow PCs reached the checkpoint before the next course was in: no "
                       "road); 0 = the game's own rule");
+// Test (checkpoint stutter, December 2026): where each frame's streaming time goes.
+//   outrun_stream_log_ms: log every streaming call (one a frame) that took longer than this, with its steps
+//   and its longest one; outrun_test_stream_slow: stretch every streaming step this many times by spinning
+//   after it (the same work on a slower CPU), for runs here that act like the reporter's Celeron.
+REXCVAR_DEFINE_DOUBLE(outrun_stream_log_ms, 0.0, "OutRun/Diagnostics",
+                      "Stage streaming test: log each frame's streaming that took longer than this (ms), with its "
+                      "steps and the longest one (0 = off)");
+REXCVAR_DEFINE_DOUBLE(outrun_test_stream_slow, 1.0, "OutRun/Diagnostics",
+                      "Stage streaming test: make every streaming step this many times as long (a slower CPU); "
+                      "1 = off");
 namespace {
-thread_local bool t_streaming = false;
-thread_local std::chrono::steady_clock::time_point t_stream_start;
+using StreamClock = std::chrono::steady_clock;
+thread_local bool t_streaming = false, t_in_step = false;
+thread_local StreamClock::time_point t_stream_start;
 std::atomic<bool> g_stream_logged{false};
+// Per streaming call (test timing).
+thread_local uint32_t t_steps = 0;
+thread_local double t_longest_ms = 0, t_spun_ms = 0;
+thread_local const char* t_longest = "";
+thread_local uint32_t t_step_counts[8] = {};
+std::atomic<uint64_t> g_stream_us{0};  // streaming time since the last TakeStreamMs (the thread that calls Swap)
+double MsSince(StreamClock::time_point t0) {
+  return std::chrono::duration<double, std::milli>(StreamClock::now() - t0).count();
+}
+template <typename Base>
+std::string GuestString(Base base, uint32_t address) {
+  std::string s;
+  if (address < 0x80000000u) return s;
+  for (uint32_t i = 0; i < 160; ++i) {
+    const char c = char(REX_LOAD_U8(address + i));
+    if (!c) break;
+    s.push_back(c);
+  }
+  return s;
+}
+void StepDone(const char* name, uint32_t kind, StreamClock::time_point t0) {
+  double ms = MsSince(t0);
+  const double slow = REXCVAR_GET(outrun_test_stream_slow);
+  if (slow > 1.0) {
+    const auto spin_until = StreamClock::now() + std::chrono::duration<double, std::milli>(ms * (slow - 1.0));
+    while (StreamClock::now() < spin_until) {
+    }
+    t_spun_ms += ms * (slow - 1.0);
+    ms *= slow;
+  }
+  ++t_steps;
+  if (kind < 8) ++t_step_counts[kind];
+  if (ms > t_longest_ms) {
+    t_longest_ms = ms;
+    t_longest = name;
+  }
+}
 }  // namespace
 
 REX_HOOK_RAW(sub_8210A330) {
+  const double log_ms = REXCVAR_GET(outrun_stream_log_ms);
+  const uint32_t path = ctx.r3.u32;
   t_streaming = true;
-  t_stream_start = std::chrono::steady_clock::now();
+  t_stream_start = StreamClock::now();
+  t_steps = 0;
+  t_longest_ms = t_spun_ms = 0;
+  t_longest = "";
+  std::memset(t_step_counts, 0, sizeof(t_step_counts));
+  const std::string name = log_ms > 0 ? GuestString(base, path) : std::string();
   __imp__sub_8210A330(ctx, base);
   t_streaming = false;
+  const double total = MsSince(t_stream_start);
+  g_stream_us.fetch_add(uint64_t(total * 1000.0), std::memory_order_relaxed);
+  if (log_ms <= 0) return;
+  if (total < log_ms && t_longest_ms < log_ms) return;
+  REXLOG_INFO("Stage streaming {}: {:.1f} ms this frame ({:.1f} spun), {} steps (a {} b {} c {} d {} e {}), "
+              "longest {:.1f} ms ({})", name, total, t_spun_ms, t_steps, t_step_counts[0], t_step_counts[1],
+              t_step_counts[2], t_step_counts[3], t_step_counts[4], t_longest_ms, t_longest);
 }
+
+// (Test) a file open that took longer than outrun_stream_log_ms: the opener waits for it.
+void OpenTimed(std::chrono::steady_clock::time_point start) {
+  const double log_ms = REXCVAR_GET(outrun_stream_log_ms);
+  if (log_ms <= 0) return;
+  const double ms = MsSince(start);
+  if (ms >= log_ms) REXLOG_INFO("File reader: an open took {:.1f} ms{}", ms, t_streaming ? " (stage streaming)" : "");
+}
+
+namespace outrun {
+// Streaming time (ms) on the thread that calls Swap (where streaming runs) since the last call (the renderer's long-frame log line).
+double TakeStreamMs() { return double(g_stream_us.exchange(0, std::memory_order_relaxed)) / 1000.0; }
+}  // namespace outrun
+
+// The steps (test timing only; nothing changes with outrun_stream_log_ms 0 and outrun_test_stream_slow 1).
+#define OUTRUN_STREAM_STEP(addr, kind, label)       \
+  REX_HOOK_RAW(sub_##addr) {                         \
+    if (!t_streaming || t_in_step) {                 \
+      __imp__sub_##addr(ctx, base);                  \
+      return;                                        \
+    }                                                \
+    t_in_step = true;                                \
+    const auto t0 = StreamClock::now();              \
+    __imp__sub_##addr(ctx, base);                    \
+    t_in_step = false;                               \
+    StepDone(label, kind, t0);                       \
+  }
+OUTRUN_STREAM_STEP(8210B018, 0, "a 8210B018")
+OUTRUN_STREAM_STEP(8210ACC0, 1, "b 8210ACC0")
+OUTRUN_STREAM_STEP(8210B4B0, 2, "c 8210B4B0")
+OUTRUN_STREAM_STEP(8210AA50, 3, "d 8210AA50")
+OUTRUN_STREAM_STEP(8210AB18, 4, "e 8210AB18")
+#undef OUTRUN_STREAM_STEP
 
 REX_HOOK_RAW(sub_821225B8) {
   __imp__sub_821225B8(ctx, base);

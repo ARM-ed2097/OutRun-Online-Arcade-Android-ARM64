@@ -135,6 +135,7 @@ set(OUTRUN_SOURCES
     src/keyboard_context.cpp
     src/player_log.cpp
     src/crash_report.cpp
+    src/gpu_hang_watch.cpp
     src/controller_prompts.cpp
     src/menu_affordances.cpp
     src/build_label.cpp
@@ -167,10 +168,14 @@ set(OUTRUN_SOURCES
     src/file_reader_fixes.cpp
     src/ultrawide.cpp
     src/vehicle_detail.cpp
+    src/wheel_input.cpp
     src/input_bindings.cpp
     src/bindings_prompt.cpp
     src/kenney_icons.cpp
     src/pad_icons.cpp
+    src/recomp_achievements.cpp
+    src/hitch_recorder.cpp
+    src/stage_preload.cpp
 )
 # Help & Options > Check for Updates / Setup: WinHTTP and the Windows launcher;
 # on Linux curl and "OutRun Online Arcade.sh --update" (resources/outrun_update.py).
@@ -178,7 +183,7 @@ list(APPEND OUTRUN_SOURCES src/update_prompt.cpp)
 
 # The release version: the title screen (src/build_label.cpp), the build label
 # and the executable's file version (src/outrun.rc.in).
-set(OUTRUN_VERSION "0.9.3b")
+set(OUTRUN_VERSION "0.9.4")
 # The file version is four numbers: X.Y[.Z] and a letter as the fourth (0.9.1 = 0,9,1,0; a letter suffix such as 0.9a = 0,9,0,1).
 string(REGEX MATCH "^([0-9]+)\.([0-9]+)(\.([0-9]+))?([a-z]?)" _or_v "${OUTRUN_VERSION}")
 set(_or_patch "${CMAKE_MATCH_4}")
@@ -270,6 +275,52 @@ set(OUTRUN_UPDATE_REPO "CaiusCodes/Outrun-Online-Arcade-XBLA-PC-Recomp" CACHE ST
 set(OUTRUN_UPDATE_ZIP_PREFIX "Outrun-Online-Arcade-XBLA-PC-Recomp-v" CACHE STRING "Release ZIP name before its version")
 target_compile_definitions(outrun PRIVATE "OUTRUN_UPDATE_REPO=\"${OUTRUN_UPDATE_REPO}\""
     "OUTRUN_UPDATE_ZIP_PREFIX=\"${OUTRUN_UPDATE_ZIP_PREFIX}\"")
+
+# RecompLauncher achievements (src/recomp_achievements.cpp, docs/RECOMPLAUNCHER.md):
+# Recomp Achievements' prebuilt rl-achievements 1.2.0 (https://github.com/elripalda/RecompAchievements,
+# Recomp Achievements License 1.0, free for games; packaging/licenses/LICENSE-RecompAchievements.txt).
+# Unpacked release ZIPs in out/dependencies/recomp-achievements/v1.2.0. Without them the game
+# builds as before: ReXGlue's unlock file only, and the popup setting still applies.
+if(WIN32)
+    set(_or_rl_platform windows-x64)
+    set(_or_rl_libname rl_achievements.lib)
+elseif(APPLE)
+    set(_or_rl_platform macos-universal)
+    set(_or_rl_libname librl_achievements.a)
+else()
+    set(_or_rl_platform linux-x64)
+    set(_or_rl_libname librl_achievements.a)
+endif()
+set(OUTRUN_RL_ACHIEVEMENTS_DIR
+    "${CMAKE_CURRENT_SOURCE_DIR}/out/dependencies/recomp-achievements/v1.2.0/rl-achievements-${_or_rl_platform}/rl-achievements"
+    CACHE PATH "rl-achievements release folder (include/, lib/) for this platform")
+if(EXISTS "${OUTRUN_RL_ACHIEVEMENTS_DIR}/lib/${_or_rl_libname}" AND
+   EXISTS "${OUTRUN_RL_ACHIEVEMENTS_DIR}/include/rl_achievements.h")
+    add_library(outrun_rl_achievements STATIC IMPORTED)
+    set_target_properties(outrun_rl_achievements PROPERTIES
+        IMPORTED_LOCATION "${OUTRUN_RL_ACHIEVEMENTS_DIR}/lib/${_or_rl_libname}"
+        INTERFACE_INCLUDE_DIRECTORIES "${OUTRUN_RL_ACHIEVEMENTS_DIR}/include"
+        INTERFACE_COMPILE_DEFINITIONS "OUTRUN_HAS_RL_ACHIEVEMENTS=1")
+    if(WIN32)
+        # (the release library is built with its RetroAchievements part, which uses WinHTTP)
+        set_property(TARGET outrun_rl_achievements PROPERTY INTERFACE_LINK_LIBRARIES winhttp)
+    else()
+        find_package(Threads REQUIRED)
+        set_property(TARGET outrun_rl_achievements PROPERTY INTERFACE_LINK_LIBRARIES Threads::Threads m)
+    endif()
+    target_link_libraries(outrun PRIVATE outrun_rl_achievements)
+    message(STATUS "RecompLauncher achievements: ${OUTRUN_RL_ACHIEVEMENTS_DIR}")
+    if(BUILD_TESTING AND WIN32)
+        add_executable(recomp_achievements_test tests/recomp_achievements_test.cpp)
+        target_include_directories(recomp_achievements_test PRIVATE src)
+        target_link_libraries(recomp_achievements_test PRIVATE outrun_rl_achievements)
+        add_test(NAME recomp_achievements_channel COMMAND recomp_achievements_test)
+        set_tests_properties(recomp_achievements_channel PROPERTIES TIMEOUT 20)
+    endif()
+else()
+    message(WARNING "RecompLauncher achievements: no rl-achievements in ${OUTRUN_RL_ACHIEVEMENTS_DIR}; "
+                    "building without (set OUTRUN_RL_ACHIEVEMENTS_DIR)")
+endif()
 
 # Title screen build label (src/build_label.cpp): version, commit count, hash and
 # date, refreshed at every build (tools/BuildInfo.cmake; rewritten only on change).
@@ -390,6 +441,9 @@ elseif((CMAKE_SYSTEM_NAME STREQUAL "Linux" OR APPLE) AND OUTRUN_NATIVE_RENDERER)
         set(_or_dxc_lib "${_or_dxc}/lib/arm64/libdxcompiler.dylib")
     else()
         set(_or_dxc_lib "${_or_dxc}/lib/x64/libdxcompiler.so")
+        if(OUTRUN_DXC_LIB)  # another CPU's build of it (docs/LINUX-ARM64.md)
+            set(_or_dxc_lib "${OUTRUN_DXC_LIB}")
+        endif()
     endif()
     if(NOT EXISTS "${OUTRUN_PLUME_DIR}/plume_vulkan.cpp" OR NOT EXISTS "${_or_dxc_lib}")
         message(FATAL_ERROR "Native renderer libraries missing (Plume, XenosRecomp with dxc-bin), "
@@ -454,6 +508,35 @@ elseif((CMAKE_SYSTEM_NAME STREQUAL "Linux" OR APPLE) AND OUTRUN_NATIVE_RENDERER)
         COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/native/hud" "$<TARGET_FILE_DIR:outrun>/hud")
 endif()
 
+# Help & Options > Textures (src/texture_packs.cpp): texture dumps, texture packs and AI textures. The upscaler
+# (src/ai_upscale.cpp) runs PBRify SPAN 4x (third_party/pbrify, CC0, built into the exe: src/ai_model.h) with ncnn
+# (BSD-3; cmake/ncnn.cmake), on the GPU through Vulkan or on the CPU.
+if(OUTRUN_NATIVE_RENDERER)
+    include(cmake/ncnn.cmake)
+    add_library(outrun_texture_packs STATIC src/texture_packs.cpp src/ai_upscale.cpp)
+    target_compile_features(outrun_texture_packs PRIVATE cxx_std_23)
+    target_include_directories(outrun_texture_packs PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    target_compile_definitions(outrun_texture_packs PRIVATE XXH_INLINE_ALL)
+    target_link_libraries(outrun_texture_packs PRIVATE rex::runtime ncnn)
+    rexglue_apply_target_settings(outrun_texture_packs)
+    if(NOT WIN32)
+        set_property(TARGET outrun_texture_packs PROPERTY POSITION_INDEPENDENT_CODE ON)
+    endif()
+    target_link_libraries(outrun_native PRIVATE outrun_texture_packs)
+    target_link_libraries(outrun PRIVATE outrun_texture_packs)
+    if(BUILD_TESTING)  # the stand-alone checks (no game): keys, dumps, packs, AI made and cached
+        add_executable(texture_packs_test EXCLUDE_FROM_ALL tests/texture_packs_test.cpp src/texture_packs.cpp
+                       src/ai_upscale.cpp)
+        target_compile_definitions(texture_packs_test PRIVATE OUTRUN_TEXPACKS_STANDALONE XXH_INLINE_ALL)
+        target_include_directories(texture_packs_test PRIVATE src)
+        target_link_libraries(texture_packs_test PRIVATE rex::runtime ncnn)
+        add_executable(ai_tool EXCLUDE_FROM_ALL tests/ai_tool.cpp src/texture_packs.cpp src/ai_upscale.cpp)
+        target_compile_definitions(ai_tool PRIVATE OUTRUN_TEXPACKS_STANDALONE XXH_INLINE_ALL)
+        target_include_directories(ai_tool PRIVATE src)
+        target_link_libraries(ai_tool PRIVATE rex::runtime ncnn)
+    endif()
+endif()
+
 if(BUILD_TESTING)
     add_executable(gpu_wait_backoff_test tests/gpu_wait_backoff_test.cpp src/gpu_wait_hook.cpp)
     target_include_directories(gpu_wait_backoff_test PRIVATE src "${CMAKE_CURRENT_SOURCE_DIR}")
@@ -489,6 +572,9 @@ if(BUILD_TESTING)
     target_include_directories(steering_audio_test PRIVATE src "${CMAKE_CURRENT_SOURCE_DIR}")
     target_link_libraries(steering_audio_test PRIVATE rex::runtime)
     add_test(NAME steering_audio_scope COMMAND steering_audio_test)
+    add_executable(wheel_core_test tests/wheel_core_test.cpp)
+    target_include_directories(wheel_core_test PRIVATE src)
+    add_test(NAME wheel_core COMMAND wheel_core_test)
     add_executable(audio_loop_suppression_test tests/audio_loop_suppression_test.cpp src/audio_loop_suppression.cpp)
     target_include_directories(audio_loop_suppression_test PRIVATE src "${CMAKE_CURRENT_SOURCE_DIR}")
     target_link_libraries(audio_loop_suppression_test PRIVATE rex::runtime)
@@ -523,6 +609,9 @@ if(BUILD_TESTING)
     add_executable(audio_hold_rules_test tests/audio_hold_rules_test.cpp)
     target_include_directories(audio_hold_rules_test PRIVATE src)
     add_test(NAME audio_hold_rules COMMAND audio_hold_rules_test)
+    add_executable(audio_start_latency_test tests/audio_start_latency_test.cpp)
+    target_include_directories(audio_start_latency_test PRIVATE src)
+    add_test(NAME audio_start_latency COMMAND audio_start_latency_test)
     add_executable(crash_report_test tests/crash_report_test.cpp src/crash_report.cpp)
     target_include_directories(crash_report_test PRIVATE src)
     add_test(NAME crash_report COMMAND crash_report_test)
@@ -592,6 +681,9 @@ if(BUILD_TESTING)
     add_executable(graphics_api_test tests/graphics_api_test.cpp)
     target_include_directories(graphics_api_test PRIVATE src)
     add_test(NAME graphics_api_auto COMMAND graphics_api_test)
+    add_executable(native_hud_table_test tests/native_hud_table_test.cpp)
+    target_include_directories(native_hud_table_test PRIVATE src)
+    add_test(NAME native_hud_languages COMMAND native_hud_table_test "${CMAKE_CURRENT_SOURCE_DIR}/native/hud")
     add_executable(renderer_work_queue_test tests/renderer_work_queue_test.cpp)
     target_include_directories(renderer_work_queue_test PRIVATE src)
     add_test(NAME renderer_work_queue COMMAND renderer_work_queue_test)

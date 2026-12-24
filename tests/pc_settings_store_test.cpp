@@ -25,6 +25,25 @@ int main() {
     session.Stage(0,1); session.Stage(1,2); session.Stage(2,1);
     Check(session.Accept(path,error), "Accept failed");
     Check(*LoadSettings(path)==SettingsValues{1,2,1}, "Restart reload mismatch");
+    // Render Scale below 1x: saved as outrun_render_percent, and gone from the file again at 1x-3x.
+    for (unsigned value = 0; value < kRenderScaleValues; ++value) {
+      SettingsValues v{}; v[1] = value;
+      SaveSettings(path, v);
+      Check(*LoadSettings(path)==v, "Render Scale reload");
+      Check(SavedHasKey(path, "outrun_render_percent")==(value >= 3), "Render percentage written at 1x or more");
+      Check(RenderScaleChoice(RenderScaleChoice(value))==value, "Render Scale menu order");
+    }
+    Check(RenderScaleChoice(3)==0 && RenderScaleChoice(5)==2 && RenderScaleChoice(0)==3 && RenderScaleChoice(2)==5,
+          "Render Scale menu runs from 25 % to 3x");
+    // outrun_render_percent = 0 (RecompLauncher's 1x-3x): resolution_scale counts.
+    { std::ofstream out(path); out << "fullscreen = false\nresolution_scale = 2\nshow_fps = false\noutrun_render_percent = 0\n"; }
+    Check(LoadSettings(path).has_value() && (*LoadSettings(path))[1]==1, "outrun_render_percent = 0 refused");
+    for (const char* bad : {"40", "100", "-1", "50\noutrun_render_percent = 50", "0\noutrun_render_percent = 0"}) {
+      { std::ofstream out(path); out << "fullscreen = false\nresolution_scale = 1\nshow_fps = false\noutrun_render_percent = " << bad << '\n'; }
+      bool rejected = false;
+      try { LoadSettings(path); } catch (...) { rejected = true; }
+      Check(rejected, "Invalid render percentage accepted");
+    }
     // gpu = "auto" (RecompLauncher) reads like no gpu line.
     { std::ofstream out(path); out << "fullscreen = false\nresolution_scale = 1\nshow_fps = false\ngpu = \"auto\"\n"; }
     Check(LoadSettings(path).has_value() && (*LoadSettings(path))[7]==0, "gpu = auto refused");
@@ -138,6 +157,21 @@ int main() {
       }
     }
     {
+      // Vehicle Detail (Settings): 0 Original (the default, absent from older files), 1 High, 2 Ultra.
+      SettingsValues v{};v[20]=2;SaveSettings(path,v);
+      { std::ifstream in(path); std::string saved((std::istreambuf_iterator<char>(in)), {});
+        Check(saved.find("outrun_vehicle_detail = 2")!=std::string::npos,"Vehicle detail not saved as its cvar"); }
+      Check(*LoadSettings(path)==v,"Vehicle detail reload");
+      const char* head="fullscreen = false\nresolution_scale = 1\nshow_fps = false\n";
+      { std::ofstream out(path); out << head; }
+      Check((*LoadSettings(path))[20]==0,"Older file without a vehicle detail is not Original");
+      for (const char* bad : {"outrun_vehicle_detail = 3", "outrun_vehicle_detail = high", "outrun_vehicle_detail = "}) {
+        { std::ofstream out(path); out << head << bad << "\n"; }
+        bool rejected=false;try{LoadSettings(path);}catch(...){rejected=true;}
+        Check(rejected,"Invalid vehicle detail accepted");
+      }
+    }
+    {
       // V-Sync (Graphics): the SDK's vsync cvar; on when absent (older files: outrun.toml's vsync = true).
       SettingsValues v=DefaultSettings();v[17]=0;SaveSettings(path,v);
       { std::ifstream in(path); std::string saved((std::istreambuf_iterator<char>(in)), {});
@@ -153,6 +187,22 @@ int main() {
         { std::ofstream out(path); out << head << bad << "\n"; }
         bool rejected=false;try{LoadSettings(path);}catch(...){rejected=true;}
         Check(rejected,"Invalid V-Sync accepted");
+      }
+    }
+    {
+      // Smooth Foliage and Smooth Picture (Graphics): off when absent; saved as their cvars.
+      const char* head="fullscreen = false\nresolution_scale = 1\nshow_fps = false\n";
+      { std::ofstream out(path); out << head; }
+      Check((*LoadSettings(path))[18]==0 && (*LoadSettings(path))[19]==0,"Older file without smoothing is not off");
+      SettingsValues v=DefaultSettings();v[18]=1;v[19]=1;SaveSettings(path,v);
+      { std::ifstream in(path); std::string saved((std::istreambuf_iterator<char>(in)), {});
+        Check(saved.find("gpu_native_smooth_foliage = true")!=std::string::npos &&
+              saved.find("gpu_native_post_aa = 1")!=std::string::npos,"Smoothing not saved as its cvars"); }
+      Check(*LoadSettings(path)==v,"Smoothing reload");
+      for (const char* bad : {"gpu_native_post_aa = 3", "gpu_native_post_aa = x", "gpu_native_smooth_foliage = 1"}) {
+        { std::ofstream out(path); out << head << bad << "\n"; }
+        bool rejected=false;try{LoadSettings(path);}catch(...){rejected=true;}
+        Check(rejected,"Invalid smoothing value accepted");
       }
     }
     {
@@ -186,6 +236,42 @@ int main() {
       Check(twice,"Frame Rate and Frame Smoothing both accepted");
       Check(FrameRateRow(0)==7 && FrameRateRow(1)==8 && FrameRateRow(60)==0 && FrameRateRow(240)==6 && FrameRateRow(1000)==6 &&
             FrameRateRow(150)==3,"Frame rate rows");
+    }
+    {
+      // Textures card: AI textures, the pack (by folder name), dumps; the Open rows are never saved.
+      SetTexturePacks({"Alpha", "Beta"});
+      SettingsValues v{};v[kAiTexturesRow]=2;v[kTexturePackRow]=3;v[kDumpRow]=1;v[kDumpFormatRow]=1;SaveSettings(path,v);
+      { std::ifstream in(path); std::string saved((std::istreambuf_iterator<char>(in)), {});
+        Check(saved.find("outrun_ai_textures = 4\n")!=std::string::npos &&
+              saved.find("outrun_custom_textures = true\n")!=std::string::npos &&
+              saved.find("outrun_texture_pack = \"Beta\"\n")!=std::string::npos &&
+              saved.find("outrun_dump_textures = true\n")!=std::string::npos &&
+              saved.find("outrun_texture_dump_format = 1\n")!=std::string::npos, "Textures card keys not written"); }
+      Check(*LoadSettings(path)==v,"Textures card reload");
+      v[kTexturePackRow]=1;SaveSettings(path,v);Check(*LoadSettings(path)==v,"Texture pack All reload");
+      // A saved pack whose folder is gone stays chosen (it is added to the list).
+      SetTexturePacks({"Alpha"});
+      { std::ofstream out(path); out << "fullscreen = false\nresolution_scale = 1\nshow_fps = false\n"
+            "outrun_custom_textures = true\noutrun_texture_pack = \"Gone\"\n"; }
+      Check((*LoadSettings(path))[kTexturePackRow]==3 && TexturePacks().size()==2 && TexturePacks()[1]=="Gone", "Missing pack folder lost");
+      for (const char* bad : {"outrun_ai_textures = 3\n", "outrun_texture_pack = Beta\n", "outrun_texture_pack = \"a\\\\b\"\n",
+                              "outrun_texture_dump_format = 2\n"}) {
+        { std::ofstream out(path); out << "fullscreen = false\nresolution_scale = 1\nshow_fps = false\n" << bad; }
+        bool rejected = false;
+        try { LoadSettings(path); } catch (...) { rejected = true; }
+        Check(rejected, "Invalid Textures card value accepted");
+      }
+      SetTexturePacks({});
+      // A file saved by 0.9.3b (no Textures keys): every Textures row Off, nothing else changed.
+      { std::ofstream out(path); out << "fullscreen = false\nresolution_scale = 2\nshow_fps = true\noutrun_window_resolution = 1\n"
+            "outrun_present_filter = 0\noutrun_aspect = 0\ngpu_native_texture_filtering = 2\ngpu_native_msaa = 4\n"
+            "color_saturation = 1.0\ncolor_contrast = 1.0\ncolor_black_level = 0.0\noutrun_hud = 2\noutrun_frame_rate = 60\n"
+            "outrun_hud_position = 0\noutrun_reflections = 1\nvsync = true\noutrun_button_prompts = 0\n"
+            "outrun_controller_icons = 0\n"; }
+      const auto old093b = *LoadSettings(path);
+      Check(old093b[kAiTexturesRow]==0 && old093b[kTexturePackRow]==0 && old093b[kDumpRow]==0 && old093b[kDumpFormatRow]==0 &&
+            old093b[1]==1 && old093b[2]==1 && old093b[13]==2 && old093b[16]==1 && old093b[17]==1, "0.9.3b file with Textures rows");
+      for (size_t i = 18; i < kAiTexturesRow; ++i) Check(old093b[i]==0, "Unused rows not 0");
     }
     SaveSettings(path, {0,0,0,3});
     Check(*LoadSettings(path)==SettingsValues{0,0,0,3}, "Output size changed render scale");
@@ -238,9 +324,33 @@ int main() {
       bool twice=false;try{LoadSettings(path);}catch(...){twice=true;}
       Check(twice, "Duplicate language accepted");
     }
+    {
+      // Steering wheel (Setup screen): optional true/false, kept by Accept, never written when absent.
+      const char* base = "fullscreen = false\nresolution_scale = 1\nshow_fps = false\n";
+      { std::ofstream out(path); out << base << "outrun_wheel = true\n"; }
+      Check(LoadSettings(path).has_value(), "Steering wheel setting refused");
+      SettingsSession keep(*LoadSettings(path));
+      keep.Stage(2,1);
+      Check(keep.Accept(path,error), "Accept with the wheel failed");
+      { std::ifstream in(path); std::string saved((std::istreambuf_iterator<char>(in)), {});
+        Check(saved.find("outrun_wheel = true\n")!=std::string::npos, "Accept dropped the wheel"); }
+      { std::ofstream out(path); out << base << "outrun_wheel = false\n"; }
+      Check(LoadSettings(path).has_value(), "outrun_wheel = false refused");
+      for (const char* bad : {"1", "yes", ""}) {
+        { std::ofstream out(path); out << base << "outrun_wheel = " << bad << '\n'; }
+        bool rejected=false;try{LoadSettings(path);}catch(...){rejected=true;}
+        Check(rejected, "Invalid wheel setting accepted");
+      }
+      { std::ofstream out(path); out << base; }
+      SettingsSession none(*LoadSettings(path));
+      none.Stage(2,1);
+      Check(none.Accept(path,error), "Accept without the wheel failed");
+      std::ifstream in(path); std::string saved((std::istreambuf_iterator<char>(in)), {});
+      Check(saved.find("outrun_wheel")==std::string::npos, "Wheel written when never turned on");
+    }
     std::filesystem::remove(path);
     std::filesystem::remove(directory);
-    std::cout << "PASS: staged/committed separation, Cancel, atomic Accept/reload, locked-file preservation, legacy VSync migration, renderer/API, API written only once picked, malformed input, game language\n";
+    std::cout << "PASS: staged/committed separation, Cancel, atomic Accept/reload, locked-file preservation, legacy VSync migration, renderer/API, API written only once picked, Textures card, malformed input, game language, steering wheel\n";
     return 0;
   } catch (const std::exception& e) { std::cerr << e.what() << " (evidence: " << directory << ")\n"; return 1; }
 }

@@ -109,7 +109,7 @@ namespace Outrun.Setup {
             }journal.committed=true;WriteJson(JournalPath,journal);}catch{RecoverLocked();throw;}
             RecoverLocked();
         }
-        bool AllowedTarget(string name){return new[]{"assets","userdata","cache","logs","outrun.toml","pc-settings.toml","multiplayer-settings.toml","import-manifest.json"}.Contains(name)||Regex.IsMatch(name,@"^outrun\.toml\.before-lan-[A-Za-z0-9-]+\.bak$");}
+        bool AllowedTarget(string name){return new[]{"assets","userdata","cache","logs","outrun.toml","pc-settings.toml","multiplayer-settings.toml","wheel.toml","import-manifest.json"}.Contains(name)||Regex.IsMatch(name,@"^outrun\.toml\.before-lan-[A-Za-z0-9-]+\.bak$");}
         void RecoverLocked() {
             if(!File.Exists(JournalPath))return;var j=json.Deserialize<ImportJournal>(File.ReadAllText(JournalPath));Guid id;
             if(j==null||j.stage==null||j.stage.Length!=40||!j.stage.StartsWith(".import-")||!Guid.TryParseExact(j.stage.Substring(8),"N",out id)||j.moves==null)throw new IOException("Invalid import journal. Keep resources intact and report the error.");
@@ -152,7 +152,7 @@ namespace Outrun.Setup {
                 try {
                     var replacements=new Dictionary<string,string>();string data=Path.Combine(stage,"assets");report(5,"Copying existing game files…");
                     CopyTree(Path.Combine(source,"assets"),data,cancel);GameValidation.Check(data);replacements.Add("assets",data);
-                    var names=new List<string>{"userdata","cache","logs","outrun.toml","pc-settings.toml","multiplayer-settings.toml"};
+                    var names=new List<string>{"userdata","cache","logs","outrun.toml","pc-settings.toml","multiplayer-settings.toml","wheel.toml"};
                     names.AddRange(Directory.GetFiles(source,"outrun.toml.before-lan-*.bak").Select(Path.GetFileName));
                     foreach(string name in names) {
                         string old=Path.Combine(source,name),dest=Path.Combine(Resources,name),copy=Path.Combine(stage,name);
@@ -239,6 +239,34 @@ namespace Outrun.Setup {
                 if(LanguageLine.Matches(text).Count>1)throw new IOException("Duplicate language setting in pc-settings.toml.");
                 text=LanguageLine.Replace(text,"");
                 if(id!=1)text=(text.Length==0||text.EndsWith("\n")?text:text+"\n")+"user_language = "+id+"\n";
+                string stage=NewStage();try {
+                    string f=Path.Combine(stage,"pc.toml");File.WriteAllText(f,text,new UTF8Encoding(false));
+                    Commit(stage,new Dictionary<string,string>{{"pc-settings.toml",f}},CancellationToken.None);
+                }finally{if(!File.Exists(JournalPath)&&Directory.Exists(stage))Remove(stage);}
+            }
+        }
+        // Steering wheel (src/wheel_input.h): "outrun_wheel = true" in pc-settings.toml turns it on; off
+        // (the default, as the Xbox 360 original had no wheel support) removes the line.
+        static readonly Regex WheelLine=new Regex(@"(?m)^[ \t]*outrun_wheel[ \t]*=[^\r\n]*(\r?\n|$)");
+        internal bool Wheel {get{
+            try {
+                string pc=Path.Combine(Resources,"pc-settings.toml");
+                if(File.Exists(pc)) {
+                    var m=WheelLine.Match(File.ReadAllText(pc));
+                    if(m.Success)return m.Value.Split('=')[1].Split('#')[0].Trim()=="true";
+                }
+            }catch(IOException){}catch(UnauthorizedAccessException){}
+            return false;
+        }}
+        internal void SetWheel(bool on) {
+            if(on==Wheel)return;
+            using(Lock()) {
+                CheckNotRunning();RecoverLocked();if(!Ready())throw new IOException("Import the game before turning on the steering wheel.");
+                string pc=Path.Combine(Resources,"pc-settings.toml");
+                string text=File.Exists(pc)?File.ReadAllText(pc):NewDisplaySettings;
+                if(WheelLine.Matches(text).Count>1)throw new IOException("Duplicate steering wheel setting in pc-settings.toml.");
+                text=WheelLine.Replace(text,"");
+                if(on)text=(text.Length==0||text.EndsWith("\n")?text:text+"\n")+"outrun_wheel = true\n";
                 string stage=NewStage();try {
                     string f=Path.Combine(stage,"pc.toml");File.WriteAllText(f,text,new UTF8Encoding(false));
                     Commit(stage,new Dictionary<string,string>{{"pc-settings.toml",f}},CancellationToken.None);

@@ -26,7 +26,7 @@ using System.Windows.Forms;
 // the program files only: OutRun Online Arcade.exe, README.txt, licenses\ and
 // the program files in resources\. Player data is never written or deleted:
 // resources\assets, userdata, cache and logs, outrun.toml, pc-settings.toml,
-// multiplayer-settings.toml, import-manifest.json, userdata-location.txt and
+// multiplayer-settings.toml, wheel.toml, import-manifest.json, userdata-location.txt and
 // the outrun.toml backups (a chosen save folder outside resources is never seen).
 // Then it starts the game again.
 //
@@ -64,7 +64,7 @@ namespace Outrun.Setup {
         internal const string NewSuffix=".update-new",OldSuffix=".update-old";
         internal const string LauncherName="OutRun Online Arcade.exe",ReleaseFolder="OutRun Online Arcade";
         static readonly string[] ProtectedFolders={"assets","userdata","cache","logs",".update"};
-        static readonly string[] ProtectedFiles={"outrun.toml","pc-settings.toml","multiplayer-settings.toml","import-manifest.json","userdata-location.txt",".import-journal.json",".import.lock",".update-journal.txt"};
+        static readonly string[] ProtectedFiles={"outrun.toml","pc-settings.toml","multiplayer-settings.toml","wheel.toml","import-manifest.json","userdata-location.txt",".import-journal.json",".import.lock",".update-journal.txt"};
         [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)]static extern bool MoveFileEx(string a,string b,uint flags);
 
         // ------------------------------------------------------------ log --

@@ -45,7 +45,16 @@ int main() {
   if (Describe(Resolve("vulkan", true, false, false, 26100, false, kVendorIntel)) != "Vulkan (chosen)") return 34;
   if (Resolve("auto", true, true, false, 26100, false, kVendorIntel).resolved != "vulkan") return 35;
   if (Resolve("auto", true, false, true, 26100, false, kVendorIntel).resolved != "vulkan") return 36;
-  if (Resolve("auto", false, false, false, 26100, false, kVendorIntel).resolved != "auto") return 37;
+  // Classic renderer on Intel (issue #12 round 2): Direct3D 12 too; its own pick, Wine/Proton and Deck win.
+  if (Resolve("auto", false, false, false, 26100, false, kVendorIntel).resolved != "d3d12") return 37;
+  if (!Resolve("auto", false, false, false, 26100, false, kVendorIntel).intel_d3d12) return 71;
+  if (Describe(Resolve("auto", false, false, false, 26100, false, kVendorIntel)) != "classic renderer, Direct3D 12 (auto: Intel)") return 72;
+  if (Resolve("", false, false, false, 0, false, kVendorIntel).resolved != "d3d12") return 73;
+  if (Resolve("vulkan", false, false, false, 26100, false, kVendorIntel).resolved != "vulkan") return 74;
+  if (Resolve("auto", false, true, false, 26100, false, kVendorIntel).resolved != "auto") return 49;
+  if (Resolve("auto", false, false, true, 26100, false, kVendorIntel).resolved != "auto") return 50;
+  if (Resolve("auto", false, false, false, 17763, false, kVendorIntel).resolved != "d3d12") return 47;
+  if (Resolve("auto", false, false, false, 26100, false, kVendorNvidia).resolved != "auto") return 48;
   if (Resolve("auto", true, false, false, 17763, true, kVendorIntel).resolved != "vulkan") return 38;
   if (Resolve("auto", true, false, false, 17763, false, kVendorIntel).resolved != "auto") return 39;
   if (Resolve("auto", true, false, false, 17763, true, kVendorIntel).intel_d3d12) return 40;
@@ -64,6 +73,6 @@ int main() {
   if (SteamDeckEnvironment()) return 14;
   _putenv_s("SteamDeck", "");
   if (SteamDeckEnvironment()) return 15;
-  std::cout << "PASS: auto = plugin rule on Windows, Vulkan under Wine/Proton or Steam Deck; picks win; classic unchanged; old Windows auto = Vulkan if usable; Intel auto = Direct3D 12\n";
+  std::cout << "PASS: auto = plugin rule on Windows, Vulkan under Wine/Proton or Steam Deck; picks win; classic unchanged; old Windows auto = Vulkan if usable; Intel auto = Direct3D 12 (also classic)\n";
   return 0;
 }

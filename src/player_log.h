@@ -19,9 +19,16 @@ void OnSchedulerFrame(bool menu, uint32_t script);
 // At every guest Swap, with either renderer (native_gpu.cpp).
 void OnSwap();
 // PC menu Accept: the named values that changed (pc_menu.cpp).
-void OnSettingsAccepted(const std::array<unsigned, 18>& before, const std::array<unsigned, 18>& after);
+void OnSettingsAccepted(const std::array<unsigned, 30>& before, const std::array<unsigned, 30>& after);
 // Window closing (the runtime hard-exits right after): session summary.
 void OnWindowClose();
 // "stage 4 'Casino Town' route LRL, race 1:23.4" or the screen; for other modules' lines.
 std::string Where();
+// The game's window (nullptr before Startup).
+rex::ui::Window* AppWindow();
+// Seconds driven in the current race (as in Where()), or -1 outside a race (gpu_hang_watch.cpp).
+double RaceSeconds();
+// True while driving: in a race, the race clock running (start line loaded), not paused. Updated at each
+// Swap; read from any thread (native_gpu.cpp: gpu_native_race_textures_spread).
+bool Driving();
 }  // namespace outrun::player_log

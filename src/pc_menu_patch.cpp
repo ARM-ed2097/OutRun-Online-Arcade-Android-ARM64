@@ -4,6 +4,7 @@
 #include <initializer_list>
 #include <iterator>
 #include <stdexcept>
+#include <vector>
 
 namespace outrun::pc_menu {
 namespace {
@@ -20,13 +21,15 @@ void Word(std::vector<uint8_t>& b, uint32_t v) {
 void Array(std::vector<uint8_t>& b, uint32_t count) {
   b.insert(b.end(), {0x22, 8, 0}); Word(b, count);
 }
-void Spinner(std::vector<uint8_t>& b, uint16_t setting, uint32_t label,
-             std::initializer_list<uint32_t> choices) {
+void Spinner(std::vector<uint8_t>& b, uint16_t setting, uint32_t label, const std::vector<uint32_t>& choices) {
   b.insert(b.end(), {0x51, 0, 0x52, uint8_t(setting >> 8), uint8_t(setting), 2});
   Word(b, label);
   b.insert(b.end(), {0x51, 0});
   for (auto text : choices) { b.push_back(2); Word(b, text); }
   Array(b, uint32_t(choices.size())); Array(b, 5);
+}
+void Spinner(std::vector<uint8_t>& b, uint16_t setting, uint32_t label, std::initializer_list<uint32_t> choices) {
+  Spinner(b, setting, label, std::vector<uint32_t>(choices));
 }
 
 // Operand bytes per SMOS opcode, from the VM at 0x8218BF20 (the same table as
@@ -174,11 +177,14 @@ constexpr size_t kHeadings = 0xAE, kHeadingsArray = 0xC2;
 constexpr size_t kDescriptions = 0xC9, kDescriptionsArray = 0xDD;
 // Shown order, as original card positions (negative = the port's cards):
 // Settings (the game's five rows, as on the Xbox 360), Display, Graphics,
-// Audio Options, Controls (the game's), Button Mapping, How to play, then
-// Check for Updates and Setup. Display and Graphics open the shared row editor
-// on their own panes; the other new cards call the setter with their own id.
-constexpr int kGraphicsCard = -1, kUpdateCard = -2, kSetupCard = -3, kDisplayCard = -4, kBindingsCard = -5;
-constexpr int kOrder[] = {2, kDisplayCard, kGraphicsCard, 3, 1, kBindingsCard, 0, kUpdateCard, kSetupCard};
+// Textures, Audio Options, Controls (the game's), Button Mapping, How to play,
+// then Check for Updates and Setup. Display, Graphics and Textures open the
+// shared row editor on their own panes; the other new cards call the setter
+// with their own id.
+constexpr int kGraphicsCard = -1, kUpdateCard = -2, kSetupCard = -3, kDisplayCard = -4, kBindingsCard = -5,
+              kTexturesCard = -6;
+constexpr int kOrder[] = {2, kDisplayCard, kGraphicsCard, kTexturesCard, 3, 1, kBindingsCard, 0, kUpdateCard,
+                          kSetupCard};
 constexpr int kCards = int(std::size(kOrder));
 constexpr int kControlsCard = 1;  // original position: Button Mapping takes its icon
 // On A: global 0 (the caller's map from card position to section, four long)
@@ -207,7 +213,8 @@ std::vector<uint8_t> Push(std::initializer_list<uint32_t> values) {
 }
 }  // namespace
 
-OptionsScript BuildOptionsScript(std::span<const uint8_t> original) {
+OptionsScript BuildOptionsScript(std::span<const uint8_t> original, unsigned packs) {
+  packs = std::min(packs, kMaxPacks);
   if (original.size() != kOriginalSize ||
       rex::crypto::sha256(std::string_view(reinterpret_cast<const char*>(original.data()),
                                          original.size())) !=
@@ -216,7 +223,8 @@ OptionsScript BuildOptionsScript(std::span<const uint8_t> original) {
   }
   // The cards, headings and descriptions in the new order, with Graphics.
   std::vector<uint8_t> cards, headings, descriptions;
-  int graphicsPosition = 0, updatePosition = 0, setupPosition = 0, displayPosition = 0, bindingsPosition = 0;
+  int graphicsPosition = 0, updatePosition = 0, setupPosition = 0, displayPosition = 0, bindingsPosition = 0,
+      texturesPosition = 0;
   const uint32_t controlsIcon = Read(original, kCardPairs+kControlsCard*17+6);
   for (int i = 0; i < kCards; ++i) {
     const int from = kOrder[i];
@@ -225,6 +233,7 @@ OptionsScript BuildOptionsScript(std::span<const uint8_t> original) {
       const NewCard kinds[] = {
           {kGraphicsCard, &graphicsPosition, kGraphicsText, kGraphicsDescription, kSettingsIcon},
           {kDisplayCard, &displayPosition, kDisplayText, kDisplayDescription, kSettingsIcon},
+          {kTexturesCard, &texturesPosition, kTexturesText, kTexturesDescription, kSettingsIcon},
           {kBindingsCard, &bindingsPosition, kBindingsText, kBindingsDescription, controlsIcon},
           {kUpdateCard, &updatePosition, kUpdateText, kUpdateDescription, kUpdateIcon},
           {kSetupCard, &setupPosition, kSetupText, kSetupDescription, kSettingsIcon}};
@@ -255,7 +264,7 @@ OptionsScript BuildOptionsScript(std::span<const uint8_t> original) {
   // 0 the chosen card), as the Controls/Settings/Audio cards do: the pane
   // [Cancel, Accept, rows] into global 9, then the shared row editor; then on
   // past the original dispatch and the drop of its value. The popup draws
-  // nine rows at most: Display has nine, Graphics (seven) room for two more.
+  // nine rows at most: Display has nine, Graphics nine too.
   // Display: the window and picture, live except Aspect Ratio.
   std::vector<uint8_t> displayRows;
   Spinner(displayRows, 1024, 0xFE504300, {0xFE504301, 0xFE504302});
@@ -276,10 +285,15 @@ OptionsScript BuildOptionsScript(std::span<const uint8_t> original) {
   // Graphics: how the game is drawn.
   std::vector<uint8_t> graphicsRows;
   // The native renderer sizes its targets for the render scale at start.
-  Spinner(graphicsRows, 1025, 0xFE504303, {0xFE504304, 0xFE504305, 0xFE504306});
+  // (RenderScaleChoice, pc_settings_store.h, turns these positions into the stored values.)
+  Spinner(graphicsRows, 1025, 0xFE504303, {0xFE504360, 0xFE504361, 0xFE504362, 0xFE504304, 0xFE504305, 0xFE504306});
   Spinner(graphicsRows, 1028, 0xFE50430F, {0xFE504310, 0xFE504311, 0xFE504312});
   Spinner(graphicsRows, 1032, 0xFE504330, {0xFE504308, 0xFE504305, 0xFE504331, 0xFE504332, 0xFE504333});
   Spinner(graphicsRows, 1033, 0xFE504334, {0xFE504308, 0xFE504305, 0xFE504331, 0xFE504332});
+  // Smooth Foliage (cut-out leaves, fences and crowds take the Anti-Aliasing samples) and Smooth Picture
+  // (the whole 3D picture smoothed before the HUD), both live and off by default (native_gpu.cpp).
+  Spinner(graphicsRows, 1042, kSmoothFoliage, {0xFE504308, 0xFE504309});
+  Spinner(graphicsRows, 1043, kSmoothPicture, {0xFE504308, kSmoothFxaa, kSmoothSmaa});
   // Reflections: Original, High, Ultra (the car's reflection, live; native_gpu.cpp, docs/REFLECTIONS.md).
   Spinner(graphicsRows, 1040, kReflections, {0xFE50433E, 0xFE504337, kReflUltra});
   // HUD: Original, Sharp, HD, Off (live: the renderer makes the HUD's textures again).
@@ -311,7 +325,22 @@ OptionsScript BuildOptionsScript(std::span<const uint8_t> original) {
   };
   Pane displayPane = paneBlock(displayPosition, displayRows, 9);
   closePane(displayPane);
-  Pane graphicsPane = paneBlock(graphicsPosition, graphicsRows, 7);
+  Pane graphicsPane = paneBlock(graphicsPosition, graphicsRows, 9);
+  // Textures: texture dumps, texture packs and AI textures (texture_packs.h), live. Setters 1048-1053
+  // (pc_settings_store.h rows 24-29). The two Open rows open a folder when their value changes
+  // (pc_menu.cpp); their value is never saved. The Texture pack row offers Off, All and each folder
+  // in textures\replacement (kPackNameText + i, at most kMaxPacks).
+  std::vector<uint8_t> texturesRows;
+  Spinner(texturesRows, 1048, kAiTexturesLabel, {0xFE504308, kAi2x, kAi4x});
+  std::vector<uint32_t> packChoices{0xFE504308, kAllPacks};
+  for (unsigned i = 0; i < packs; ++i) packChoices.push_back(kPackNameText+i);
+  Spinner(texturesRows, 1049, kTexturePackLabel, packChoices);
+  Spinner(texturesRows, 1050, kOpenPackFolder, {kOpenText, kOpenText});
+  Spinner(texturesRows, 1051, kDumpLabel, {0xFE504308, 0xFE504309});
+  Spinner(texturesRows, 1052, kDumpFormatLabel, {kPngText, kDdsText});
+  Spinner(texturesRows, 1053, kOpenDumpsFolder, {kOpenText, kOpenText});
+  Pane texturesPane = paneBlock(texturesPosition, texturesRows, 6);
+  closePane(texturesPane);
   // The same HUD row after the in-race Settings' three (pause menu), live too; then HUD Position
   // (Screen Edges, Centered 16:9: frames wider than 16:9, live; ultrawide.cpp) and Reflections
   // (Original, High, Ultra: the car's reflection, live; native_gpu.cpp, docs/REFLECTIONS.md), which
@@ -320,15 +349,19 @@ OptionsScript BuildOptionsScript(std::span<const uint8_t> original) {
   Spinner(pauseRows, 1037, 0xFE50433D, {0xFE50433E, 0xFE50433F, 0xFE504340, 0xFE504308});
   Spinner(pauseRows, 1039, kHudPosition, {kHudEdges, kHudCentred});
   Spinner(pauseRows, 1040, kReflections, {0xFE50433E, 0xFE504337, kReflUltra});
+  // Vehicle Detail: Original, High, Ultra (live; vehicle_detail.cpp, docs/VEHICLE-DETAIL.md). Graphics is
+  // full, so it is here and in the main menu's Settings.
+  Spinner(pauseRows, 1044, kVehicleDetail, {0xFE50433E, 0xFE504337, kReflUltra});
   // Button Prompts (Automatic, Keyboard and Mouse, Controller) and Controller Icons (Automatic, Xbox 360, Xbox,
   // PlayStation, Nintendo, Steam Deck), live (pad_icons.h), after those. (Not in Controls: the game draws its
   // controller picture under that pane's three rows. The main menu's Settings has them too, after
-  // the game's five rows.) Eight rows: the popup draws nine at most.
+  // the game's five rows.) Nine rows: the most the popup draws.
   Spinner(pauseRows, kButtonPromptsSetting, kButtonPromptsText, {kPromptsAutomatic, kPromptsKeyboard, kPromptsController});
   Spinner(pauseRows, kControllerIconsSetting, kControllerIconsText,
           {kPromptsAutomatic, kIconsXbox360, kIconsXbox, kIconsPlayStation, kIconsNintendo, kIconsSteamDeck});
-  // The same two rows after the main menu's Settings (the game's five rows: global 6).
+  // Vehicle Detail and the same two rows after the main menu's Settings (the game's five rows: global 6).
   std::vector<uint8_t> settingsRows;
+  Spinner(settingsRows, 1044, kVehicleDetail, {0xFE50433E, 0xFE504337, kReflUltra});
   Spinner(settingsRows, kButtonPromptsSetting, kButtonPromptsText, {kPromptsAutomatic, kPromptsKeyboard, kPromptsController});
   Spinner(settingsRows, kControllerIconsSetting, kControllerIconsText,
           {kPromptsAutomatic, kIconsXbox360, kIconsXbox, kIconsPlayStation, kIconsNintendo, kIconsSteamDeck});
@@ -356,10 +389,13 @@ OptionsScript BuildOptionsScript(std::span<const uint8_t> original) {
   update.insert(update.end(), bindingsCard.begin(), bindingsCard.end());
   // Word alignment of the tables after the code: balanced push/pops in the last pane.
   const size_t others = (cards.size()-68)+(headings.size()-20)+(descriptions.size()-20)+positions.size()+1+
-                        pauseRows.size()+settingsRows.size()+update.size()+displayPane.bytes.size();
+                        pauseRows.size()+settingsRows.size()+update.size()+displayPane.bytes.size()+
+                        texturesPane.bytes.size();
   while ((others+graphicsPane.bytes.size()+3) % 4) graphicsPane.bytes.insert(graphicsPane.bytes.end(), {0x51, 0, 0x18});
   closePane(graphicsPane);
   std::vector<uint8_t> block = displayPane.bytes;
+  const size_t texturesAt = block.size();
+  block.insert(block.end(), texturesPane.bytes.begin(), texturesPane.bytes.end());
   const size_t graphicsAt = block.size();
   block.insert(block.end(), graphicsPane.bytes.begin(), graphicsPane.bytes.end());
   const size_t updateAt = block.size();
@@ -384,18 +420,19 @@ OptionsScript BuildOptionsScript(std::span<const uint8_t> original) {
   {
     const auto at = relocation.Map(kSettingsRows);
     if (b[at] != 0x22 || Read(b, at+3) != 5) throw std::logic_error("Settings rows moved");
-    Write(b, at+3, 7);
+    Write(b, at+3, 8);
   }
   {
     const auto at = relocation.Map(kPauseSettingsRows);
     if (b[at] != 0x22 || Read(b, at+3) != 3) throw std::logic_error("In-race Settings rows moved");
-    Write(b, at+3, 8);
+    Write(b, at+3, 9);
   }
   // The panes' calls into the shared row editor, and their ways out.
   const auto blockAt = relocation.Map(kCardDispatch, true);
-  for (const auto& [pane, start] : {std::pair{&displayPane, size_t(0)}, std::pair{&graphicsPane, graphicsAt}}) {
+  for (const auto& [pane, start] : {std::pair{&displayPane, size_t(0)}, std::pair{&texturesPane, texturesAt},
+                                    std::pair{&graphicsPane, graphicsAt}}) {
     const auto callAt = blockAt+start+pane->call, exitAt = blockAt+start+pane->exit;
-    if (b[callAt] != 0x34 || b[exitAt] != 0x15) throw std::logic_error("Display/Graphics block misplaced");
+    if (b[callAt] != 0x34 || b[exitAt] != 0x15) throw std::logic_error("Display/Graphics/Textures block misplaced");
     Write(b, callAt+2, uint32_t(int64_t(relocation.Map(kRowEditor, true))-int64_t(callAt+10)));
     const auto out = int64_t(relocation.Map(kAfterDispatch, true))-int64_t(exitAt+3);
     b[exitAt+1] = uint8_t(uint16_t(out) >> 8);

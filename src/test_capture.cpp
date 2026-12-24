@@ -93,6 +93,15 @@ static void RequestShot(const std::string& raw_name) {
   std::thread(CaptureNow, name).detach();
 }
 
+// For the test freeze (native_gpu.cpp, which does not include test_script.h).
+bool TakeFreezeRequest(std::string& name) {
+  if (!freezeRequested.load()) return false;
+  name = freezeName;
+  freezeRequested = false;
+  return true;
+}
+void Shot(const std::string& name) { RequestShot(name); }
+
 [[maybe_unused]] static const bool registered = [] {
   shotHandler = &RequestShot;
   return true;

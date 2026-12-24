@@ -18,7 +18,11 @@
 // sets it on multi-GPU PCs), else Windows' high-performance adapter, else the
 // first hardware adapter; so an Intel + NVIDIA laptop stays on NVIDIA and an
 // Intel + AMD one on AMD (Vulkan). A player's own choice ("d3d12" or
-// "vulkan") always wins. The classic Xenos renderer is left alone.
+// "vulkan") always wins. The classic Xenos renderer (gpu_native = false) also
+// gets Direct3D 12 on Intel under auto (issue #12 round 2: the reporter's Iris
+// Xe died at once on the classic renderer's Vulkan path, "Failed to submit a
+// Vulkan command buffer", and played two races on its Direct3D 12 path);
+// otherwise it is left alone (the plugin's rule).
 //
 // The gpu cvar belongs to rexgpu-xenos.dll, which ReXApp loads only after
 // OnPreSetup, so until then it cannot be read or set (its config value waits
@@ -142,8 +146,14 @@ inline Choice Resolve(const std::string& requested, bool native, bool wine, bool
   c.old_windows = !wine && windows_build != 0 && windows_build < kPlumeD3D12MinBuild;
   c.vulkan_checked = NeedsVulkanCheck(requested, native, wine, steam_deck, windows_build);
   c.vulkan_ok = c.vulkan_checked && vulkan_ok;
-  if (!native || c.chosen) c.resolved = requested;
-  else if (wine || steam_deck) c.resolved = "vulkan";
+  if (c.chosen) c.resolved = requested;
+  else if (!native) {
+    // The classic renderer: Direct3D 12 on Intel (Windows, not Wine/Proton or a Deck), else as configured.
+    if (vendor_id == kVendorIntel && !wine && !steam_deck) {
+      c.resolved = "d3d12";
+      c.intel_d3d12 = true;
+    } else c.resolved = requested;
+  } else if (wine || steam_deck) c.resolved = "vulkan";
   else if (c.vulkan_checked) c.resolved = c.vulkan_ok ? "vulkan" : "auto";
   else if (vendor_id == kVendorIntel) {
     c.resolved = "d3d12";
@@ -187,6 +197,7 @@ inline std::string PluginAutoApi(const Choice& c) {
 
 // "Vulkan (auto: Wine/Proton)", "Direct3D 12 (auto: Intel)", "Vulkan (chosen)", ...
 inline std::string Describe(const Choice& c) {
+  if (!c.native && c.intel_d3d12) return "classic renderer, Direct3D 12 (auto: Intel)";
   if (!c.native) return "classic renderer, gpu = " + (c.requested.empty() ? std::string("?") : c.requested);
   if (c.resolved == "auto") {
     if (c.vulkan_checked)

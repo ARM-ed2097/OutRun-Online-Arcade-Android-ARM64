@@ -27,6 +27,7 @@ struct OutputSettings {
   uint32_t mode = 0;  // 8 gamma ramp, 16 colour adjustment, 32 footer highlight
   float black_level = 0.0f, contrast = 1.0f, saturation = 1.0f;
   float highlight_scale = 1.0f, highlight[4] = {};  // the footer prompt under the mouse, output pixels
+  uint32_t width = 0, height = 0;  // the picture's size (0: Setup's); smaller when scaled to the window
 };
 
 // Buffers and the pass on the presenter's device for w x h frames.

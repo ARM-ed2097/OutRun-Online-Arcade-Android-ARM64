@@ -3,9 +3,10 @@
 #include <filesystem>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace outrun::pc_menu {
-using SettingsValues = std::array<unsigned, 18>; // fullscreen, render scale index, FPS, output size, spatial filter;
+using SettingsValues = std::array<unsigned, 30>; // fullscreen, render scale (kRenderScale*), FPS, output size, spatial filter;
                                                 // next launch: aspect (0 Auto, 1 4:3, 2 16:9, 3 16:10, 4 21:9,
                                                 // 5 32:9), renderer (0 Plume, 1 Classic; read from older
                                                 // files, never saved: outrun.toml's gpu_native), API (0 Direct3D 12, 1 Vulkan);
@@ -16,7 +17,29 @@ using SettingsValues = std::array<unsigned, 18>; // fullscreen, render scale ind
                                                 // Display Refresh Rate; pause menu);
                                                 // HUD Position (0 screen edges, 1 centred 16:9; pause menu);
                                                 // Reflections (0 Original, 1 High, 2 Ultra; pause menu);
-                                                // V-Sync (0 Off, 1 On; the SDK's vsync cvar, live)
+                                                // V-Sync (0 Off, 1 On; the SDK's vsync cvar, live);
+                                                // Smooth Foliage (0 Off, 1 On; gpu_native_smooth_foliage, live);
+                                                // Smooth Picture (0 Off, 1 FXAA, 2 SMAA; gpu_native_post_aa, live);
+                                                // Vehicle Detail (0 Original, 1 High, 2 Ultra;
+                                                // outrun_vehicle_detail, live); rows 21-23 kept free;
+                                                // Textures card (rows 24-29, setters 1048-1053): AI textures
+                                                // (0 Off, 1 2x, 2 4x), texture pack (0 Off, 1 All, 2+ the folder
+                                                // TexturePacks()[n-2]), Open pack folder (an action: never saved),
+                                                // dumps (0 Off, 1 On), dump format (0 PNG, 1 DDS), Open dumps
+                                                // folder (an action)
+// The Textures card's rows (setter id = 1024 + row, pc_menu_patch.cpp).
+inline constexpr size_t kAiTexturesRow = 24, kTexturePackRow = 25, kOpenPackRow = 26, kDumpRow = 27,
+                        kDumpFormatRow = 28, kOpenDumpsRow = 29;
+// The texture pack folders the Texture pack row offers (textures\replacement, sorted, at most 6), set before
+// LoadSettings: a saved pack name not among them is added (it may come back).
+void SetTexturePacks(std::vector<std::string> names);
+const std::vector<std::string>& TexturePacks();
+// Render Scale values: 0-2 are 1x-3x (resolution_scale), 3-5 are 25, 50 and 75 % (outrun_render_percent, saved
+// only then, with resolution_scale 1: other files read as before).
+inline constexpr unsigned kRenderScaleValues = 6;
+inline constexpr unsigned kRenderPercents[] = {25, 50, 75};
+// The menu row runs from the smallest to the largest (25 % ... 3x): its position for a value, and back.
+constexpr unsigned RenderScaleChoice(unsigned v) { return (v + 3) % kRenderScaleValues; }
 // Values when a key is absent (older files): 4x filtering and anti-aliasing, normal contrast.
 SettingsValues DefaultSettings();
 // Frame Rate rows as outrun_frame_rate takes them (0 Unlimited, 1 the screen's refresh rate).

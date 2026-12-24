@@ -13,6 +13,7 @@
 #include "player_log.h"
 #include "ultrawide.h"
 #include "pad_icons.h"
+#include "texture_packs.h"
 #include <rex/cvar.h>
 #include <rex/hook.h>
 #include <rex/logging.h>
@@ -40,6 +41,9 @@ REXCVAR_DEFINE_INT32(outrun_window_resolution, 0, "OutRun/Graphics",
 // pc-settings files only.
 REXCVAR_DEFINE_INT32(outrun_aspect_ratio, 0, "OutRun/Graphics",
                     "Older aspect setting (read from older files; see outrun_aspect): 0=16:9, 1=4:3").range(0,1);
+
+REXCVAR_DECLARE(std::string, outrun_test_script);
+REXCVAR_DECLARE(std::string, outrun_test_input_file);
 
 namespace outrun::pc_menu {
 namespace {
@@ -80,6 +84,28 @@ SettingsSession session;
 std::filesystem::path settingsPath;
 std::filesystem::path frontendUserData;
 std::array<uint32_t, std::size(kTexts)> textAddresses{};
+std::array<uint32_t, kMaxPacks> packTextAddresses{};  // the Texture pack row's folder names
+std::filesystem::path texturesRoot;                     // textures\ beside the game
+unsigned lastOpen[2] = {0, 0};                          // the Open rows' last values (pack, dumps)
+// Textures card: an Open row opens its folder each time its value changes in the popup (it is never saved;
+// the popup reads 0 for it each time it opens, which sets lastOpen back). Accept and Cancel set every row with
+// the commit flag, which the Open rows ignore, so neither opens a folder.
+void OpenTexturesFolder(size_t index, unsigned value) {
+  const bool dumps = index == kOpenDumpsRow;
+  unsigned& last = lastOpen[dumps];
+  if (value == last) return;
+  last = value;
+  auto dir = texturesRoot / (dumps ? "dumps" : "replacement");
+  const unsigned pack = session.Read(kTexturePackRow);
+  const auto& packs = TexturePacks();
+  if (!dumps && pack >= 2 && pack-2 < packs.size()) dir /= std::filesystem::path(std::u8string(
+      reinterpret_cast<const char8_t*>(packs[pack-2].data()), packs[pack-2].size()));
+  // background test runs (scripted pad) log it instead: a file window would take the focus
+  const bool test = !REXCVAR_GET(outrun_test_script).empty() || !REXCVAR_GET(outrun_test_input_file).empty();
+  REXLOG_INFO("PC menu: Open {} folder {}{}", dumps ? "dumps" : "pack", dir.string(), test ? " (test run: not opened)" : "");
+  if (!test) outrun::texture_packs::OpenFolder(dir);
+}
+bool IsOpenRow(size_t index) { return index == kOpenPackRow || index == kOpenDumpsRow; }
 // Original localized IDs shared by menu tabs, headings and match-type labels.
 // Keep these separate from the port-owned PC Settings IDs.
 constexpr Text kLanTexts[] = {
@@ -113,12 +139,39 @@ int FrameRateSetting() {
 void Preview(size_t index, uint32_t value) {
   // Live: texture filtering, anti-aliasing (the renderer remakes its scene
   // targets) and the picture settings (read by the output pass each frame).
+  // Textures card: the renderer reads its settings each frame (native_gpu.cpp packs::update).
+  if (index == kAiTexturesRow) {
+    rex::cvar::SetFlagByName("outrun_ai_textures", std::to_string(std::min(value, 2u)*2));
+    return;
+  } else if (index == kTexturePackRow) {
+    const auto& packs = TexturePacks();
+    rex::cvar::SetFlagByName("outrun_custom_textures", value ? "true" : "false");
+    rex::cvar::SetFlagByName("outrun_texture_pack", value >= 2 && value-2 < packs.size() ? packs[value-2] : "");
+    return;
+  } else if (IsOpenRow(index)) {
+    OpenTexturesFolder(index, value);
+    return;
+  } else if (index == kDumpRow) {
+    rex::cvar::SetFlagByName("outrun_dump_textures", value ? "true" : "false");
+    return;
+  } else if (index == kDumpFormatRow) {
+    rex::cvar::SetFlagByName("outrun_texture_dump_format", value ? "1" : "0");
+    return;
+  } else if (index >= 21 && index < kAiTexturesRow) {
+    return;  // (rows not used here)
+  }
   if (index == 8) {
     rex::cvar::SetFlagByName("gpu_native_texture_filtering", std::to_string(value));
     return;
   } else if (index == 9) {
     constexpr unsigned samples[] = {1, 2, 4, 8};
     rex::cvar::SetFlagByName("gpu_native_msaa", std::to_string(samples[std::min(value, 3u)]));
+    return;
+  } else if (index == 18) {  // Smooth Foliage: read by the renderer at each draw
+    rex::cvar::SetFlagByName("gpu_native_smooth_foliage", value ? "true" : "false");
+    return;
+  } else if (index == 19) {  // Smooth Picture: read by the renderer each frame
+    rex::cvar::SetFlagByName("gpu_native_post_aa", std::to_string(std::min(value, 2u)));
     return;
   } else if (index == 14) {  // Frame Rate: the renderer picks it up next frame
     rex::cvar::SetFlagByName("outrun_frame_rate", std::to_string(kFrameRates[std::min(value, kFrameRateRows-1)]));
@@ -131,6 +184,9 @@ void Preview(size_t index, uint32_t value) {
     return;
   } else if (index == 16) {  // Reflections: read by the renderer at each reflection pass
     rex::cvar::SetFlagByName("outrun_reflections", std::to_string(std::min(value, 2u)));
+    return;
+  } else if (index == 20) {  // Vehicle Detail: read each frame (vehicle_detail.cpp)
+    rex::cvar::SetFlagByName("outrun_vehicle_detail", std::to_string(std::min(value, 2u)));
     return;
   } else if (index == 17) {  // V-Sync: the SDK's vsync cvar
     // Direct3D 12 reads it at each present (tearing when off); Vulkan picks its present mode when it makes
@@ -187,9 +243,9 @@ void Preview(size_t index, uint32_t value) {
 }
 }
 // The committed PC settings, for the player log's startup header.
-std::array<unsigned, 18> CurrentSettings() {
+std::array<unsigned, 30> CurrentSettings() {
   std::lock_guard lock(mutex);
-  std::array<unsigned, 18> v{};
+  std::array<unsigned, 30> v{};
   for (size_t i = 0; i < v.size(); ++i) v[i] = session.Read(i);
   return v;
 }
@@ -198,6 +254,20 @@ void LoadPrototypeSettings(const std::filesystem::path& configPath) {
   frontendUserData=outrun::userdata_location::Resolve(configPath.parent_path());
   if (!REXCVAR_GET(pc_settings_prototype)) return;
   settingsPath = configPath.parent_path()/"pc-settings.toml";
+  // The Texture pack row's folders (textures\replacement beside the game, as native_gpu.cpp's textures root).
+  texturesRoot = configPath.parent_path()/"textures";
+  {
+    std::vector<std::string> packs;
+    std::error_code ec;
+    for (std::filesystem::directory_iterator it(texturesRoot/"replacement", ec);
+         !ec && it != std::filesystem::directory_iterator(); it.increment(ec)) {
+      if (!it->is_directory(ec)) continue;
+      const auto name = it->path().filename().u8string();
+      packs.emplace_back(reinterpret_cast<const char*>(name.data()), name.size());
+    }
+    std::sort(packs.begin(), packs.end());
+    SetTexturePacks(std::move(packs));
+  }
   try {
     const std::string configuredApi = rex::cvar::GetFlagByName("gpu");  // outrun.toml
     if (const auto saved = LoadSettings(settingsPath)) {
@@ -302,6 +372,8 @@ void InitializePrototype(rex::Runtime* value, rex::ui::Window* target) {
   initial[0] = rex::cvar::GetFlagByName("fullscreen") == "true";
   const auto scale = rex::cvar::GetFlagByName("resolution_scale");
   initial[1] = scale == "2" ? 1 : scale == "3" ? 2 : 0;
+  for (unsigned i = 0; i < std::size(kRenderPercents); ++i)
+    if (rex::cvar::GetFlagByName("outrun_render_percent") == std::to_string(kRenderPercents[i])) initial[1] = 3 + i;
   initial[2] = rex::cvar::GetFlagByName("show_fps") == "true";
   initial[3] = unsigned(REXCVAR_GET(outrun_window_resolution));
   initial[4] = unsigned(std::clamp(std::stoi(rex::cvar::GetFlagByName("outrun_present_filter")),0,2));
@@ -325,6 +397,20 @@ void InitializePrototype(rex::Runtime* value, rex::ui::Window* target) {
   initial[15] = unsigned(std::clamp(std::atoi(rex::cvar::GetFlagByName("outrun_hud_position").c_str()), 0, 1));
   initial[16] = unsigned(std::clamp(std::atoi(rex::cvar::GetFlagByName("outrun_reflections").c_str()), 0, 2));
   initial[17] = rex::cvar::GetFlagByName("vsync") != "false";
+  initial[18] = rex::cvar::GetFlagByName("gpu_native_smooth_foliage") == "true";
+  initial[19] = unsigned(std::clamp(std::atoi(rex::cvar::GetFlagByName("gpu_native_post_aa").c_str()), 0, 2));
+  initial[20] = unsigned(std::clamp(std::atoi(rex::cvar::GetFlagByName("outrun_vehicle_detail").c_str()), 0, 2));
+  {  // Textures card (the cvars as pc-settings.toml or outrun.toml set them)
+    const int ai = std::atoi(rex::cvar::GetFlagByName("outrun_ai_textures").c_str());
+    initial[kAiTexturesRow] = ai >= 4 ? 2 : ai >= 2 ? 1 : 0;
+    const auto& packs = TexturePacks();
+    const auto pack = rex::cvar::GetFlagByName("outrun_texture_pack");
+    const auto at = std::find(packs.begin(), packs.end(), pack);
+    initial[kTexturePackRow] = rex::cvar::GetFlagByName("outrun_custom_textures") != "true" ? 0
+                               : pack.empty() || at == packs.end() ? 1 : unsigned(2+(at-packs.begin()));
+    initial[kDumpRow] = rex::cvar::GetFlagByName("outrun_dump_textures") == "true";
+    initial[kDumpFormatRow] = rex::cvar::GetFlagByName("outrun_texture_dump_format") == "1";
+  }
   // The gpu line is saved only once the player picks the API (graphics_api.h).
   session = SettingsSession(initial, outrun::graphics_api::g_choice.chosen);
   promptsCommitted = promptsCandidate = {outrun::pad_icons::ButtonPrompts(), outrun::pad_icons::ControllerIcons()};
@@ -348,6 +434,15 @@ void InitializePrototype(rex::Runtime* value, rex::ui::Window* target) {
     base[address+text.size()] = 0;
     textAddresses[i] = address;
   }
+  packTextAddresses.fill(0);
+  for (size_t i = 0; i < TexturePacks().size() && i < kMaxPacks; ++i) {
+    const auto& text = TexturePacks()[i];
+    const auto address = runtime->memory()->SystemHeapAlloc(uint32_t(text.size()+1));
+    if (!address) break;
+    std::memcpy(base+address, text.data(), text.size());
+    base[address+text.size()] = 0;
+    packTextAddresses[i] = address;
+  }
   REXLOG_INFO("PC menu prototype enabled with atomic saves and experimental live renderer controls");
 }
 void ShutdownPrototype() {
@@ -356,6 +451,7 @@ void ShutdownPrototype() {
   frontendRuntime = nullptr; autoloadInstalled = false;
   keyboardStartText=0;enterStartText=optionsStartText=plusStartText=0;
   leaderboardInstalled = false; frontendTextAddresses.fill(0);
+  packTextAddresses.fill(0);
   pauseInstalled = false;
   mainMenuInstalled = false;
   multiplayerRuntime = nullptr; multiplayerInstalled = false;
@@ -447,7 +543,7 @@ REX_HOOK_RAW(sub_821DC338) {
         const auto oldScript = row+28+REX_LOAD_U32(row+28);
         if (REX_LOAD_U32(oldScript+8) != kOriginalSize) break;
         try {
-          const auto patched = BuildOptionsScript({base+oldScript, kOriginalSize});
+          const auto patched = BuildOptionsScript({base+oldScript, kOriginalSize}, unsigned(TexturePacks().size()));
           const auto& script = patched.bytes;
           const auto replacement = runtime->memory()->SystemHeapAlloc(uint32_t(script.size()));
           if (!replacement) throw std::runtime_error("PC Options allocation failed");
@@ -459,8 +555,8 @@ REX_HOOK_RAW(sub_821DC338) {
           // the clone's constant pool and registers it normally.
           REX_STORE_U32(row+28, replacement-(row+28));
           installed = true;
-          REXLOG_INFO("PC menu: Help & Options with the PC cards (Display, Graphics, Button Mapping, Check for Updates, "
-                      "Setup) at guest {:08X}", replacement);
+          REXLOG_INFO("PC menu: Help & Options with the PC cards (Display, Graphics, Textures ({} pack folders), "
+                      "Button Mapping, Check for Updates, Setup) at guest {:08X}", TexturePacks().size(), replacement);
         } catch (const std::exception& error) {
           REXLOG_ERROR("PC menu patch skipped: {}", error.what());
         }
@@ -504,6 +600,11 @@ REX_HOOK_RAW(sub_8226E8D0) {
       for (size_t i = 0; i < std::size(kTexts); ++i) {
         if (ctx.r4.u32 == kTexts[i].id) { ctx.r3.u64 = textAddresses[i]; return; }
       }
+      if (ctx.r4.u32 >= kPackNameText && ctx.r4.u32 < kPackNameText+kMaxPacks &&
+          packTextAddresses[ctx.r4.u32-kPackNameText]) {
+        ctx.r3.u64 = packTextAddresses[ctx.r4.u32-kPackNameText];
+        return;
+      }
     }
   }
   __imp__sub_8226E8D0(ctx, base);
@@ -522,7 +623,9 @@ REX_HOOK_RAW(sub_82192DA0) {
         return;
       }
       if (id >= kFirstSetting && id < kFirstSetting+SettingsValues{}.size()) {
-        const auto value = session.Read(id-kFirstSetting);
+        const auto index = id-kFirstSetting;
+        const auto value = index == 1 ? RenderScaleChoice(session.Read(index)) : session.Read(index);
+        if (IsOpenRow(index)) lastOpen[index == kOpenDumpsRow] = value;
         REX_STORE_U32(call+20, value);
         REX_STORE_U32(call+24, 2); // VM integer type.
         REXLOG_DEBUG("PC menu: read {} = {}", id, value);
@@ -565,11 +668,17 @@ REX_HOOK_RAW(sub_82193418) {
       }
       if (id >= kFirstSetting && id < kFirstSetting+SettingsValues{}.size()) {
         const auto index = id-kFirstSetting;
-        constexpr uint32_t limits[] = {1, 2, 1, 3, 2, 5, 1, 1, 4, 3, 2, 2, 2, 3, kFrameRateRows-1, 1, 2, 1};
-        const auto value = std::min(REX_LOAD_U32(args+4), limits[index]);
+        // (18-20: Smooth Foliage, Smooth Picture, Vehicle Detail; 21-23: kept free, 0; 24-29: the Textures card)
+        const uint32_t limits[] = {1, kRenderScaleValues-1, 1, 3, 2, 5, 1, 1, 4, 3, 2, 2, 2, 3, kFrameRateRows-1, 1, 2, 1,
+                                   1, 2, 2, 0, 0, 0,
+                                   2, uint32_t(1+TexturePacks().size()), 1, 1, 1, 1};
+        static_assert(std::size(limits) == std::tuple_size_v<SettingsValues>, "each row needs its highest value here");
+        auto value = std::min(REX_LOAD_U32(args+4), limits[index]);
+        if (index == 1) value = RenderScaleChoice(value);
         const auto commit = REX_LOAD_U32(args+8) != 0;
-        Preview(index, value);
-        if (commit) session.Stage(index, value);
+        const bool open = IsOpenRow(index);  // Open rows: open their folder on a change, never saved
+        if (!(open && commit)) Preview(index, value);
+        if (commit && !open) session.Stage(index, value);
         REXLOG_DEBUG("PC menu: {} {} = {}", commit ? "stage" : "preview", id, value);
         return;
       }
@@ -610,7 +719,8 @@ REX_HOOK_RAW(sub_8223B648) {
         outrun::pad_icons::SetControllerIcons(promptsCommitted.icons);
       }
       if (!saved) {
-        for (size_t i = 0; i < SettingsValues{}.size(); ++i) Preview(i, session.Read(i));
+        for (size_t i = 0; i < SettingsValues{}.size(); ++i)
+          if (!IsOpenRow(i)) Preview(i, session.Read(i));
         REXLOG_ERROR("PC settings save failed; restored previous values: {}", error);
         window->app_context().CallInUIThread([] {
           rex::ShowSimpleMessageBox(rex::SimpleMessageBoxType::Error,

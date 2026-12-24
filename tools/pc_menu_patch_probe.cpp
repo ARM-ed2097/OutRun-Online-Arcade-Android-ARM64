@@ -4,6 +4,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <cstdlib>
 #include <iterator>
 
 int main(int argc, char** argv) {
@@ -19,7 +20,10 @@ int main(int argc, char** argv) {
         outrun::frontend::BuildLeaderboardScript(original) : original.size()==outrun::frontend::kAutoloadSize ?
         outrun::frontend::BuildAutoloadScript(original,argc==3) : original.size()==outrun::multiplayer::kLobbySize ?
         outrun::multiplayer::BuildLobbyScript(original) : original.size()==outrun::multiplayer::kScriptSize ?
-        outrun::multiplayer::BuildMenuScript(original) : outrun::pc_menu::BuildOptionsScript(original).bytes;
+        outrun::multiplayer::BuildMenuScript(original) :
+        // OUTRUN_PROBE_PACKS: the Textures card's pack folder count (tools/Test-PcMenuPatch.py --packs)
+        outrun::pc_menu::BuildOptionsScript(original, std::getenv("OUTRUN_PROBE_PACKS") ?
+                                            unsigned(std::atoi(std::getenv("OUTRUN_PROBE_PACKS"))) : 0).bytes;
     std::ofstream out(argv[2], std::ios::binary);
     out.write(reinterpret_cast<const char*>(patched.data()), patched.size());
     out.close();

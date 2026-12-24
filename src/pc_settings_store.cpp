@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <cstdint>
 #include <cstdlib>
 #include <iterator>
 #include <fstream>
@@ -19,11 +20,21 @@ namespace {
 constexpr unsigned kSamples[] = {1, 2, 4, 8};
 // First line of files that write gpu only when the player picked it.
 constexpr char kHeader[] = "# OutRun PC display settings (gpu only once picked in Settings).";
+std::vector<std::string> g_packs;
 void Validate(const SettingsValues& v) {
-  if (v[0] > 1 || v[1] > 2 || v[2] > 1 || v[3] > 3 || v[4] > 2 || v[5] > 5 || v[6] > 1 || v[7] > 1 || v[8] > 4 ||
+  if (v[0] > 1 || v[1] >= kRenderScaleValues || v[2] > 1 || v[3] > 3 || v[4] > 2 || v[5] > 5 || v[6] > 1 || v[7] > 1 || v[8] > 4 ||
       v[9] > 3 || v[10] > 2 || v[11] > 2 || v[12] > 2 || v[13] > 3 || v[14] >= kFrameRateRows || v[15] > 1 ||
-      v[16] > 2 || v[17] > 1)
+      v[16] > 2 || v[17] > 1 || v[18] > 1 || v[19] > 2 || v[20] > 2 || v[kAiTexturesRow] > 2 ||
+      v[kTexturePackRow] > 1+g_packs.size() || v[kOpenPackRow] > 1 || v[kDumpRow] > 1 || v[kDumpFormatRow] > 1 ||
+      v[kOpenDumpsRow] > 1)
     throw std::runtime_error("Invalid PC settings value");
+}
+// outrun_texture_pack's TOML string: plain characters only (no quotes, backslashes or control characters).
+bool PackNameOk(const std::string& s) {
+  if (s.empty() || s.size() > 64) return false;
+  for (const unsigned char c : s)
+    if (c < 0x20 || c == '"' || c == '\\' || c == 0x7F) return false;
+  return true;
 }
 std::string Trim(std::string s) {
   const auto first = s.find_first_not_of(" \t\r\n");
@@ -48,6 +59,13 @@ std::string SavedValue(const std::filesystem::path& path, const std::string& key
 }
 #endif
 }
+void SetTexturePacks(std::vector<std::string> names) {
+  std::vector<std::string> ok;
+  for (auto& n : names)
+    if (PackNameOk(n) && ok.size() < 6) ok.push_back(std::move(n));
+  g_packs = std::move(ok);
+}
+const std::vector<std::string>& TexturePacks() { return g_packs; }
 namespace {
 std::atomic<unsigned> promptValues{0};  // prompts | icons << 8
 }
@@ -88,9 +106,13 @@ std::optional<SettingsValues> LoadSettings(const std::filesystem::path& path) {
   std::ifstream file(path);
   if (!file) throw std::runtime_error("Cannot read PC settings");
   SettingsValues result = DefaultSettings();
-  unsigned seen = 0, olderAspect = 0;
-  bool seenLanguage = false;
+  uint64_t seen = 0;  // (bit per key index: the rows, and 30, 31, 40 for keys without a row of their own)
+  unsigned olderAspect = 0;
+  bool seenLanguage = false, seenWheel = false;
+  std::optional<unsigned> renderPercent;  // (Render Scale below 1x: 3-5)
   bool seenPrompts = false, seenIcons = false;  // (Settings rows; their own, not SettingsValues rows)
+  bool customTextures = false;  // (Textures card: Texture pack = outrun_custom_textures + outrun_texture_pack)
+  std::string packName;
   std::string line;
   while (std::getline(file, line)) {
     const auto comment = line.find('#');
@@ -108,12 +130,28 @@ std::optional<SettingsValues> LoadSettings(const std::filesystem::path& path) {
       seenLanguage = true;
       continue;
     }
+    // Steering wheel (Setup screen, wheel_input.h): the cvar itself, as the language.
+    if (key == "outrun_wheel") {
+      if (seenWheel) throw std::runtime_error("Duplicate PC settings field");
+      if (value != "true" && value != "false") throw std::runtime_error("Invalid steering wheel setting");
+      seenWheel = true;
+      continue;
+    }
     if (key == "outrun_button_prompts" || key == "outrun_controller_icons") {
       bool& seenKey = key == "outrun_button_prompts" ? seenPrompts : seenIcons;
       if (seenKey) throw std::runtime_error("Duplicate PC settings field");
       seenKey = true;
       if (value.size() != 1 || value[0] < '0' || value[0] > (key == "outrun_button_prompts" ? '2' : '5'))
         throw std::runtime_error("Invalid controller prompt setting");
+      continue;
+    }
+    if (key == "outrun_render_percent") {
+      if (renderPercent) throw std::runtime_error("Duplicate PC settings field");
+      // 0 = resolution_scale (RecompLauncher's 1x-3x choices write it; never saved here).
+      if (value == "0") renderPercent = kRenderScaleValues;
+      for (unsigned i = 0; i < std::size(kRenderPercents); ++i)
+        if (value == std::to_string(kRenderPercents[i])) renderPercent = 3 + i;
+      if (!renderPercent) throw std::runtime_error("Invalid render percentage");
       continue;
     }
     size_t index;
@@ -136,10 +174,19 @@ std::optional<SettingsValues> LoadSettings(const std::filesystem::path& path) {
     else if (key == "outrun_hud_position") index = 15;
     else if (key == "outrun_reflections") index = 16;
     else if (key == "vsync") index = 17;  // V-Sync (Graphics): the SDK cvar, read live by the presenters
+    else if (key == "gpu_native_smooth_foliage") index = 18;  // Smooth Foliage (Graphics): off when absent
+    else if (key == "gpu_native_post_aa") index = 19;  // Smooth Picture (Graphics): off when absent
+    else if (key == "outrun_vehicle_detail") index = 20;  // Vehicle Detail (Settings): Original when absent
+    // Textures card: Off when absent (files from 0.9.3b and older).
+    else if (key == "outrun_ai_textures") index = kAiTexturesRow;
+    else if (key == "outrun_custom_textures") index = kTexturePackRow;
+    else if (key == "outrun_dump_textures") index = kDumpRow;
+    else if (key == "outrun_texture_dump_format") index = kDumpFormatRow;
+    else if (key == "outrun_texture_pack") index = 40;  // (not a row: the Texture pack row's folder)
     else if (key == "presentation_vsync") index = 31;
     else throw std::runtime_error("Unknown PC settings field");
-    if (seen & (1u << index)) throw std::runtime_error("Duplicate PC settings field");
-    seen |= 1u << index;
+    if (seen & (1ull << index)) throw std::runtime_error("Duplicate PC settings field");
+    seen |= 1ull << index;
     if (index == 1) {
       if (value != "1" && value != "2" && value != "3") throw std::runtime_error("Invalid resolution scale");
       result[index] = unsigned(value[0]-'1');
@@ -160,9 +207,28 @@ std::optional<SettingsValues> LoadSettings(const std::filesystem::path& path) {
     } else if (index == 15) {
       if (value!="0" && value!="1") throw std::runtime_error("Invalid HUD position");
       result[15]=unsigned(value[0]-'0');
+    } else if (index == 19) {
+      if (value != "0" && value != "1" && value != "2") throw std::runtime_error("Invalid picture smoothing");
+      result[19] = unsigned(value[0]-'0');
+    } else if (index == 20) {
+      if (value != "0" && value != "1" && value != "2") throw std::runtime_error("Invalid vehicle detail");
+      result[20] = unsigned(value[0]-'0');
     } else if (index == 16) {
       if (value!="0" && value!="1" && value!="2") throw std::runtime_error("Invalid reflections");
       result[16]=unsigned(value[0]-'0');
+    } else if (index == kAiTexturesRow) {
+      if (value != "0" && value != "2" && value != "4") throw std::runtime_error("Invalid AI textures setting");
+      result[kAiTexturesRow] = unsigned(value[0]-'0')/2;
+    } else if (index == kTexturePackRow) {
+      if (value != "true" && value != "false") throw std::runtime_error("Invalid texture pack switch");
+      customTextures = value == "true";
+    } else if (index == kDumpFormatRow) {
+      if (value != "0" && value != "1") throw std::runtime_error("Invalid texture dump format");
+      result[kDumpFormatRow] = unsigned(value[0]-'0');
+    } else if (index == 40) {  // a TOML string: "" (every folder) or one folder's name
+      if (value.size() < 2 || value.front() != '"' || value.back() != '"') throw std::runtime_error("Invalid texture pack");
+      packName = value.substr(1, value.size()-2);
+      if (!packName.empty() && !PackNameOk(packName)) throw std::runtime_error("Invalid texture pack");
     } else if (index == 6) {
       if (value != "true" && value != "false") throw std::runtime_error("Invalid renderer");
       result[6] = value == "true" ? 0 : 1;
@@ -207,6 +273,17 @@ std::optional<SettingsValues> LoadSettings(const std::filesystem::path& path) {
   if (file.bad() || (seen & 7) != 7) throw std::runtime_error("Incomplete PC settings file");
   if (!(seen & 8)) result[3] = result[1] == 0 ? 0 : result[1]+1; // Preserve old window size.
   if (!(seen & (1u << 5))) result[5] = olderAspect;
+  // Texture pack row: Off, All, or the named folder (kept even while the folder is missing).
+  if (customTextures) {
+    result[kTexturePackRow] = 1;
+    if (!packName.empty()) {
+      auto at = std::find(g_packs.begin(), g_packs.end(), packName);
+      if (at == g_packs.end() && g_packs.size() < 6) at = g_packs.insert(g_packs.end(), packName);
+      if (at != g_packs.end()) result[kTexturePackRow] = unsigned(2+(at-g_packs.begin()));
+    }
+  }
+  result[kOpenPackRow] = result[kOpenDumpsRow] = 0;
+  if (renderPercent && *renderPercent < kRenderScaleValues) result[1] = *renderPercent;
   Validate(result);
   return result;
 }
@@ -242,7 +319,7 @@ void SaveSettings(const std::filesystem::path& path, const SettingsValues& value
   std::ostringstream contents;
   contents << kHeader << '\n'
            << "fullscreen = " << (values[0] ? "true" : "false") << '\n'
-           << "resolution_scale = " << values[1]+1 << '\n'
+           << "resolution_scale = " << (values[1] < 3 ? values[1]+1 : 1) << '\n'
            << "show_fps = " << (values[2] ? "true" : "false") << '\n'
            << "outrun_window_resolution = " << values[3] << '\n'
            << "outrun_present_filter = " << values[4] << '\n'
@@ -257,10 +334,22 @@ void SaveSettings(const std::filesystem::path& path, const SettingsValues& value
            << "outrun_frame_rate = " << kFrameRates[values[14]] << '\n'
            << "outrun_hud_position = " << values[15] << '\n'
            << "outrun_reflections = " << values[16] << '\n'
-           << "vsync = " << (values[17] ? "true" : "false") << '\n';
+           << "vsync = " << (values[17] ? "true" : "false") << '\n'
+           << "gpu_native_smooth_foliage = " << (values[18] ? "true" : "false") << '\n'
+           << "gpu_native_post_aa = " << values[19] << '\n'
+           << "outrun_vehicle_detail = " << values[20] << '\n'
+           << "outrun_ai_textures = " << values[kAiTexturesRow]*2 << '\n'
+           << "outrun_custom_textures = " << (values[kTexturePackRow] ? "true" : "false") << '\n'
+           << "outrun_texture_pack = \""
+           << (values[kTexturePackRow] >= 2 ? g_packs[values[kTexturePackRow]-2] : std::string()) << "\"\n"
+           << "outrun_dump_textures = " << (values[kDumpRow] ? "true" : "false") << '\n'
+           << "outrun_texture_dump_format = " << values[kDumpFormatRow] << '\n';
+  if (values[1] >= 3) contents << "outrun_render_percent = " << kRenderPercents[values[1]-3] << '\n';
   // Game language: set by the Setup screen, not the pause menu, so carried over as it was.
   if (const auto language = SavedValue(path, "user_language"); IsGameLanguage(language))
     contents << "user_language = " << language << '\n';
+  // Steering wheel: also the Setup screen's, carried over (only "true" is ever written there).
+  if (SavedValue(path, "outrun_wheel") == "true") contents << "outrun_wheel = true\n";
   const PromptValues prompts = GetPromptValues();
   if (prompts.prompts) contents << "outrun_button_prompts = " << prompts.prompts << '\n';
   if (prompts.icons) contents << "outrun_controller_icons = " << prompts.icons << '\n';

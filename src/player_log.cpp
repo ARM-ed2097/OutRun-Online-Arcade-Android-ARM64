@@ -1,7 +1,10 @@
 // Player log for bug reports (player_log.h, docs/PLAYER_LOG.md).
 #include "generated/default/outrun_init.h"
 #include "player_log.h"
+#include "hitch_recorder.h"
+#include "stage_preload.h"
 #include "crash_report.h"
+#include "recomp_achievements.h"
 #include "graphics_api.h"
 #include "test_script.h"  // (before xinput.h, whose macros clash with rex/input)
 #include "outrun_build_label.h"
@@ -49,6 +52,7 @@ bool RequestMarkTrace(const std::string& path);
 #endif
 #include "pc_menu.h"
 #include "ultrawide.h"
+#include "pc_settings_store.h"
 #include "audio_loop_suppression.h"
 
 REXCVAR_DEFINE_BOOL(outrun_log_files, false, "OutRun/Diagnostics",
@@ -145,6 +149,7 @@ int g_lap = 1;                       // Continuous Mode: after stage 5 the race 
 // " lap N" from the second lap on.
 std::string LapText() { return g_lap > 1 ? fmt::format(" lap {}", g_lap) : std::string(); }
 bool g_clock_running = false;        // the start line (first BK section) has loaded
+std::atomic<bool> g_driving{false};  // Driving(): set at each Swap from the state above
 double g_last_file = 0;              // last file open (loading)
 int g_races = 0;
 std::set<std::string> g_stages_played;
@@ -307,6 +312,7 @@ void OnSaveFile(const std::string& path, uint32_t access, uint32_t status) {
   static bool seen = false;  // the save was opened earlier this session
   if (status == 0) {
     if (write) ++g_saves_written;
+    if (!write && !seen) outrun::recomp_achievements::OnSaveLoaded();  // RecompLauncher: a save was loaded
     seen = true;
     REXLOG_INFO("Save: {} ({})", write ? "writing" : "reading", WhereLocked());
   } else if (!write && (status == 0xC0000034u || status == 0xC000000Fu || status == 0xC000003Au)) {
@@ -413,9 +419,11 @@ void Mark() {
 #else
   const bool native = false;
 #endif
+  std::string scale = flag("resolution_scale").empty() ? "1x" : flag("resolution_scale") + "x";
+  if (const auto percent = flag("outrun_render_percent"); native && !percent.empty() && percent != "0") scale = percent + "%";
   const std::string render = fmt::format(
-      "{} {}, scale {}x, AA {}x", native ? "Plume" : "Classic", RunningApi() == "Vulkan" ? "Vulkan" : "D3D12",
-      flag("resolution_scale").empty() ? "1" : flag("resolution_scale"),
+      "{} {}, scale {}, AA {}x", native ? "Plume" : "Classic", RunningApi() == "Vulkan" ? "Vulkan" : "D3D12",
+      scale,
       native ? (flag("gpu_native_msaa").empty() ? "4" : flag("gpu_native_msaa")) : std::string("-"));
   {
     std::lock_guard lock(g_mutex);
@@ -623,23 +631,36 @@ std::string CpuDescription() {
 #endif
 }
 
-constexpr const char* kRowNames[18] = {"Display Mode", "Render Scale", "Show FPS", "Window Resolution", "Image Filter",
+// (Empty: a row not used here, pc_settings_store.h; the Textures card's rows are 24-29.)
+constexpr const char* kRowNames[30] = {"Display Mode", "Render Scale", "Show FPS", "Window Resolution", "Image Filter",
                                        "Aspect Ratio", "Renderer", "Graphics API", "Texture Filtering",
                                        "Anti-aliasing", "Vivid Colors", "Contrast", "Black Level", "HUD",
-                                       "FPS (experimental)", "HUD Position", "Reflections", "V-Sync"};
+                                       "FPS (experimental)", "HUD Position", "Reflections", "V-Sync",
+                                       "Smooth Foliage", "Smooth Picture", "Vehicle Detail", "", "", "",
+                                       "AI Textures", "Texture Pack", "Open Pack Folder", "Dump Textures",
+                                       "Dump Format", "Open Dumps Folder"};
 std::string RowValue(size_t row, unsigned v) {
   static const std::vector<std::vector<const char*>> kValues = {
-      {"Windowed", "Fullscreen"}, {"1x", "2x", "3x"}, {"Off", "On"},
+      {"Windowed", "Fullscreen"}, {"1x", "2x", "3x", "25%", "50%", "75%"}, {"Off", "On"},
       {"1280x720", "1920x1080", "2560x1440", "3840x2160"}, {"Standard", "Sharpen", "FSR"},
       {"Auto", "4:3", "16:9", "16:10", "21:9", "32:9"},
       {"Plume", "Classic"}, {"Direct3D 12", "Vulkan"}, {"Off", "2x", "4x", "8x", "16x"}, {"Off", "2x", "4x", "8x"},
       {"Off", "Low", "High"}, {"Low", "Normal", "High"}, {"Normal", "Deeper", "Deepest"}, {"Original", "Sharp", "HD", "Off"},
       {"60", "90", "120", "144", "165", "180", "240", "Unlimited", "Display Refresh Rate"},
-      {"Screen Edges", "Centered 16:9"}, {"Original", "High", "Ultra"}, {"Off", "On"}};
+      {"Screen Edges", "Centered 16:9"}, {"Original", "High", "Ultra"}, {"Off", "On"}, {"Off", "On"}, {"Off", "FXAA", "SMAA"},
+      {"Original", "High", "Ultra"}};
   if (row == 3 && v < 4) {  // the window has the game frame's aspect (ultrawide.cpp)
     constexpr unsigned heights[] = {720, 1080, 1440, 2160};
     return std::to_string(outrun::ultrawide::WindowWidth(heights[v])) + "x" + std::to_string(heights[v]);
   }
+  if (row == pc_menu::kAiTexturesRow) return v == 1 ? "AI 2x" : v == 2 ? "AI 4x" : v ? std::to_string(v) : "Off";
+  if (row == pc_menu::kTexturePackRow && v >= 2) {  // a pack folder by name
+    const auto& packs = pc_menu::TexturePacks();
+    return v-2 < packs.size() ? "\"" + packs[v-2] + "\"" : std::to_string(v);
+  }
+  if (row == pc_menu::kTexturePackRow) return v ? "All" : "Off";
+  if (row == pc_menu::kDumpRow) return v ? "On" : "Off";
+  if (row == pc_menu::kDumpFormatRow) return v ? "DDS" : "PNG";
   if (row < kValues.size() && v < kValues[row].size()) return kValues[row][v];
   return std::to_string(v);
 }
@@ -686,7 +707,8 @@ void LogHeader(rex::Runtime* runtime) {
   if (pc_menu::PrototypeActive()) {
     const auto v = pc_menu::CurrentSettings();
     for (size_t i = 0; i < v.size(); ++i) {
-      if (i == 6) continue;  // (renderer: outrun.toml's gpu_native, above)
+      // (renderer: outrun.toml's gpu_native, above; rows not used here; Open rows: actions)
+      if (i == 6 || !*kRowNames[i] || i == pc_menu::kOpenPackRow || i == pc_menu::kOpenDumpsRow) continue;
       // Graphics API never picked: the row only shows its default; say auto and what runs.
       const std::string value = i == 7 && !outrun::graphics_api::g_choice.chosen ? "auto (" + RunningApi() + ")"
                                                                                   : RowValue(i, v[i]);
@@ -763,7 +785,10 @@ extern "C" REX_FUNC(outrun_player_log_NtCreateFile) {
   if (path.empty()) return;
   if (REXCVAR_GET(outrun_log_files))
     REXLOG_INFO("File: {} (access {:08X}, share {:X}, disposition {}) -> {:08X}", path, access, share, disposition, ctx.r3.u32);
-  if (ctx.r3.u32 == 0) OnFile(path);
+  if (ctx.r3.u32 == 0) {
+    OnFile(path);
+    outrun::stage_preload::OnFile(path);
+  }
   if (path.rfind("savedrive:", 0) == 0) {
     outrun::file_trace::Arm();
     OnSaveFile(path, access, ctx.r3.u32);
@@ -787,6 +812,8 @@ REX_HOOK_RAW(sub_824752D8) {
   if (quiet) logger->set_level(level);
 }
 namespace outrun::player_log {
+
+rex::ui::Window* AppWindow() { return g_window; }
 
 void Startup(rex::Runtime* runtime, rex::ui::Window* window, rex::ui::ImGuiDrawer* drawer) {
   g_window = window;
@@ -853,6 +880,7 @@ void OnSchedulerFrame(bool menu, uint32_t script) {
 }
 
 void OnSwap() {
+  hitch_recorder::OnSwap();
   const double now = Now();
   bool mark = false;
   {
@@ -860,6 +888,7 @@ void OnSwap() {
     if (!g_first_swap) { g_first_swap = now; g_window_start = now; }
     ++g_swaps;
     ++g_window_frames;
+    g_driving.store(g_in_race && g_clock_running && !g_paused && g_screen == "race", std::memory_order_relaxed);
     // Hitches: a frame over 100 ms while driving, at most one line every 5 s
     // (the rest are counted in the next line and the session summary).
     if (g_last_swap && g_in_race && g_clock_running && !g_paused && g_screen == "race" && now - g_last_swap > 0.1) {
@@ -914,7 +943,7 @@ void OnSwap() {
   if (mark) Mark();
 }
 
-void OnSettingsAccepted(const std::array<unsigned, 18>& before, const std::array<unsigned, 18>& after) {
+void OnSettingsAccepted(const std::array<unsigned, 30>& before, const std::array<unsigned, 30>& after) {
   std::string changed;
   for (size_t i = 0; i < after.size(); ++i)
     if (before[i] != after[i])
@@ -944,4 +973,10 @@ std::string Where() {
   std::lock_guard lock(g_mutex);
   return WhereLocked();
 }
+
+double RaceSeconds() {
+  std::lock_guard lock(g_mutex);
+  return g_in_race ? g_race_time : -1.0;
+}
+bool Driving() { return g_driving.load(std::memory_order_relaxed); }
 }  // namespace outrun::player_log

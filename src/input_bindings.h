@@ -42,6 +42,8 @@ bool KeyHeld(uint16_t vk);
 // it is not the title screen. (Some menus, such as Help & Options' cards, read
 // the pad without the menu-input native, so menu polling alone is not enough.)
 bool RaceActive();
+// The same test without RaceActive's logging, for other threads (the steering wheel's forces).
+bool RaceNow();
 // The player car drawer ran (vehicle_detail.cpp), every drawn frame of a race.
 void NoteCarDrawn();
 // Race input with custom bindings, in place: `controller` turns a pad state's

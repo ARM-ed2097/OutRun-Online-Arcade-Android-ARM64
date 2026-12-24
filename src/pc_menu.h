@@ -8,6 +8,6 @@ void LoadPrototypeSettings(const std::filesystem::path& configPath);
 void ShutdownPrototype();
 // The committed PC settings (pc_settings_store.h order) and whether the PC
 // menu is on, for the player log.
-std::array<unsigned, 18> CurrentSettings();
+std::array<unsigned, 30> CurrentSettings();
 bool PrototypeActive();
 }

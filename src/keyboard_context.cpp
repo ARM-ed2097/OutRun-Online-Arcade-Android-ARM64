@@ -3,6 +3,7 @@
 #include <rex/hook.h>
 #include <rex/logging.h>
 #include "keyboard_context.h"
+#include "test_script.h"
 #include "steam_key_guard.h"
 #include "menu_pointer.h"
 #include "controller_prompts.h"
@@ -37,6 +38,21 @@ REXCVAR_DEFINE_BOOL(outrun_steam_key_guard, true, "OutRun/Input",
 REXCVAR_DEFINE_BOOL(outrun_thread_sample_log, false, "OutRun/Diagnostics",
                    "Log the scheduler thread's LR address for the read-only CPU sampler")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+
+REXCVAR_DEFINE_BOOL(outrun_test_freeze, false, "OutRun/Diagnostics",
+                    "Test (set mid-run by a script's cvar= item): the main loop runs no game steps while on, so the "
+                    "same picture is drawn again and again (settings compared on one picture); never set in a release");
+
+// The main loop's step count (sub_820F35C8, FPS-NOTES.md 1): 0 while outrun_test_freeze is on.
+REX_HOOK_RAW(sub_820F35C8) {
+  __imp__sub_820F35C8(ctx,base);
+  if(REXCVAR_GET(outrun_test_freeze)) {
+    ctx.r3.u64=0;
+    // No step, so nothing polls the pad: the script is read here instead (its shots, cvars and the unfreeze).
+    rex::input::X_INPUT_STATE unused{};
+    outrun::test_script::Read(&unused);
+  }
+}
 
 // The game's 60 Hz steps since boot (native_gpu.cpp): the main loop runs this scheduler once per step.
 extern std::atomic<uint64_t> g_game_steps;

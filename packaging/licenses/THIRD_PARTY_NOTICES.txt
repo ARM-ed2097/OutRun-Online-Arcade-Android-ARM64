@@ -1,4 +1,4 @@
-OutRun Online Arcade PC — 0.9.3b
+OutRun Online Arcade PC — 0.9.4
 
 ReXGlue runtime and Xenos plugin: BSD 3-Clause; includes Xenia-derived code.
 See LICENSE-ReXGlue.txt. https://github.com/rexglue/rexglue-sdk
@@ -25,6 +25,25 @@ Kenney Input Prompts 1.5A (controller and key icons, built into outrun.exe):
 by Kenney (www.kenney.nl), CC0 1.0; see LICENSE-Kenney-Input-Prompts.txt.
 https://kenney.nl/assets/input-prompts
 Source: https://github.com/kyz/libmspack (thirdparty/libmspack in the SDK).
+Recomp Achievements (rl-achievements 1.2.0, built into outrun.exe; passes
+achievements to RecompLauncher): Copyright (c) 2026 Ripalda, Recomp
+Achievements License 1.0; see LICENSE-RecompAchievements.txt.
+Steering wheel support (Thrustmaster T598 + TH8A, Windows, built into outrun.exe):
+ported from igorgump's outrun-t598-wheel, The Unlicense (public domain); thanks,
+igorgump. See LICENSE-outrun-t598-wheel.txt. https://github.com/igorgump/outrun-t598-wheel
+https://github.com/elripalda/RecompAchievements
+It includes rcheevos (MIT; see LICENSE-rcheevos.txt) and cJSON (MIT; see
+LICENSE-cJSON.txt).
+SMAA (Smooth Picture: SMAA shaders and lookup textures, built into outrun.exe): by Jorge Jimenez,
+Jose I. Echevarria, Belen Masia, Fernando Navarro and Diego Gutierrez, MIT; see LICENSE-SMAA.txt.
+https://github.com/iryoku/smaa
+AI texture upscaler (Help & Options > Textures, off unless chosen), built into outrun.exe:
+ncnn: BSD 3-Clause; see LICENSE-ncnn.txt. https://github.com/Tencent/ncnn
+glslang (in ncnn, for its Vulkan shaders): see LICENSE-glslang.txt.
+4x-PBRify_UpscalerSPANV4 model by Kim2091: CC0 1.0; see LICENSE-PBRify.txt.
+https://github.com/Kim2091/PBRify_Remix
+stb_dxt, stb_image, stb_image_write (texture compression and PNG files): public
+domain or MIT; see LICENSE-stb.txt. https://github.com/nothings/stb
 Microsoft .NET Framework 4.8 and Windows shortcut services are supplied by
 Windows and are not included in this package.
 

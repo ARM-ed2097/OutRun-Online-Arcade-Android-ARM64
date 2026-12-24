@@ -1,5 +1,7 @@
 # Native Linux build (Steam Deck)
 
+For 64-bit ARM (a cross build, tested on an Android phone) see [LINUX-ARM64.md](LINUX-ARM64.md).
+
 Release downloads: `Outrun-Online-Arcade-XBLA-PC-Recomp-v<version>-linux-x86_64.tar.gz` (see the README in
 it). Tested on the Steam Deck (SteamOS 3.8) in Desktop Mode and Game Mode. The same sources build for Windows
 and Linux. On Linux the native renderer (Plume) runs on Vulkan only and the

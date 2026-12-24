@@ -215,6 +215,10 @@ std::atomic<int64_t> carDrawnAt{0};
 std::atomic<bool> raceWas{false};
 }  // namespace
 void NoteCarDrawn() { carDrawnAt.store(Now(), std::memory_order_relaxed); }
+bool RaceNow() {
+  return Now() - carDrawnAt.load(std::memory_order_relaxed) < 250 && !outrun::keyboard::menuActive.load() &&
+         !outrun::pointer::titleActive.load();
+}
 bool RaceActive() {
   const bool race = Now() - carDrawnAt.load(std::memory_order_relaxed) < 250 && !outrun::keyboard::menuActive.load() &&
                     !outrun::pointer::titleActive.load();

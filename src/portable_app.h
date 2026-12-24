@@ -21,8 +21,13 @@
 #include "player_log.h"
 #include "graphics_api.h"
 #include "gpu_preference.h"
+#include "recomp_achievements.h"
+#include "audio_start_latency.h"
+#include "gpu_hang_watch.h"
 #include <chrono>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <string>
 #include "win32_compat.h"
 #if OUTRUN_HAS_NATIVE && defined(_WIN32)
@@ -65,6 +70,7 @@ class OutrunPortableApp : public rex::ReXApp {
       }
     }
 #endif
+    outrun::gpu_hang::WatchSdkDevice();  // (the SDK's Direct3D 12 device, if it has one; else retried)
     outrun::multiplayer::Initialize(imgui_drawer(), window());
     outrun::menu_affordances::Initialize(imgui_drawer());
     outrun::build_label::Initialize(imgui_drawer());
@@ -79,9 +85,13 @@ class OutrunPortableApp : public rex::ReXApp {
     // Which controller is held and which device was used last, for the button prompts (pad_icons.h).
     outrun::pad_icons::Start();
     outrun::player_log::Startup(runtime(), window(), imgui_drawer());
+    // RecompLauncher achievements: the list, earlier unlocks and new ones (recomp_achievements.h).
+    if (runtime() && runtime()->kernel_state()) outrun::recomp_achievements::Start(achievements());
   }
   void OnShutdown() override {
+    outrun::recomp_achievements::Stop();
     outrun::pad_icons::Stop();
+    outrun::wheel::Stop();  // its forces end with the game
     outrun::multiplayer::Shutdown();
     outrun::menu_affordances::Shutdown();
     outrun::build_label::Shutdown();
@@ -94,12 +104,17 @@ class OutrunPortableApp : public rex::ReXApp {
     outrun::restart_prompt::Shutdown();  // last: may start the game again
   }
   void OnPreSetup(rex::RuntimeConfig& config) override {
+    // GPU hang diagnostics (issue #12): DRED must be on before any Direct3D 12 device exists.
+    outrun::gpu_hang::EnableDred();
     runtimeShortcutsEnabled_=REXCVAR_GET(outrun_runtime_shortcuts);
     // The gpu cvar lives in the GPU plugin: load it first so pc-settings and
     // the Graphics API rule below can read and set it (graphics_api.h).
     if (!outrun::graphics_api::RegisterGpuPluginCvars())
       REXLOG_WARN("rexgpu-xenos.dll could not be loaded early; Graphics API left to the plugin");
     outrun::pc_menu::LoadPrototypeSettings(config_path());
+    // Setup's Steering wheel option (pc-settings.toml outrun_wheel; off: nothing starts), before the
+    // controller reader below is made (wheel_input.h).
+    outrun::wheel::Start(config_path().parent_path());
     // Help & Options > Button Mapping: input-bindings.toml beside pc-settings.toml.
     outrun::bindings::Load(config_path().parent_path());
 #if defined(_WIN32)
@@ -112,6 +127,17 @@ class OutrunPortableApp : public rex::ReXApp {
     }
 #endif
     outrun::multiplayer::Load(config_path());
+    // XMA start latency off for installs whose outrun.toml predates the line
+    // (audio_start_latency.h): the runtime's own default still holds 6 ms.
+    {
+      namespace oa = outrun::audio;
+      std::ifstream toml(config_path(), std::ios::binary);
+      const std::string text((std::istreambuf_iterator<char>(toml)), std::istreambuf_iterator<char>());
+      if (!oa::TomlSetsKey(text, oa::kXmaStartLatencyKey) &&
+          !rex::cvar::SetFlagByName(std::string(oa::kXmaStartLatencyKey),
+                                    std::string(oa::kXmaStartLatencyDefault)))
+        REXLOG_WARN("Audio: could not set {} to {}", oa::kXmaStartLatencyKey, oa::kXmaStartLatencyDefault);
+    }
     config.gpu_plugin = "xenos";
     // The native Plume renderer (native_gpu.cpp) hands its frames to the SDK's
     // presenter and runs on its API. The Xenos plugin still supplies the vblank
@@ -145,7 +171,7 @@ class OutrunPortableApp : public rex::ReXApp {
       uint32_t vendor = 0;
 #if defined(_WIN32)
       const bool chosen = requested == "d3d12" || requested == "vulkan";
-      if (native && !chosen && !wine && !deck) {
+      if (!chosen && !wine && !deck) {  // (the classic renderer too: Intel gets Direct3D 12 there as well)
         std::string adapter = "?";
         const bool testIntel = rex::cvar::GetFlagByName("gpu_native_test_intel") == "1";
         vendor = testIntel ? kVendorIntel : outrun::gpu_preference::GameAdapterVendor(&adapter);
@@ -170,6 +196,10 @@ class OutrunPortableApp : public rex::ReXApp {
       if (keyboard->Setup() == 0) input->AddDriver(std::move(keyboard));
       return input;
     };
+  }
+  // ReXGlue's achievement popup, hidden while RecompLauncher shows its own (outrun.toml achievement_popup).
+  std::unique_ptr<rex::ui::AchievementNotificationDialog> CreateAchievementNotificationDialog() override {
+    return outrun::recomp_achievements::CreateNotificationDialog(imgui_drawer(), immediate_drawer(), runtime());
   }
   std::string GetWindowTitle() const override { return "OutRun Online Arcade PC"; }
   void OnConfigurePaths(rex::PathConfig& paths) override {

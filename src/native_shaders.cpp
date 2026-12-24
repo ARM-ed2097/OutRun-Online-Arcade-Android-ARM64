@@ -63,7 +63,7 @@ namespace {
 // 5: the CUBE instruction's source swizzle (environment-map directions).
 // 6: constants as one register file (no per-name members).
 // 7: 2D fetches with unnormalized coordinates (tx_coord_denorm) take texels.
-constexpr int kTranslationVersion = 7;
+constexpr int kTranslationVersion = 11;
 
 // The cache folder's translations, read into memory at start by a background thread (and each new
 // translation added as it is written), so the game thread never opens shader files: a race's first
@@ -143,6 +143,38 @@ void replace_once(std::string& s, const std::string& from, const std::string& to
   if (at != std::string::npos) s.replace(at, from.size(), to);
 }
 
+// Smooth foliage (native_gpu.cpp g_foliage_a2c): after each alpha test, with
+// spec bit 3 the pixel's sample coverage (SV_Coverage) comes from its alpha
+// sharpened around the threshold (c17.z; the clip's own threshold is then 0),
+// so cut-out edges are anti-aliased. The alpha written stays the game's (the
+// race's glare reads the scene's alpha). c17.w: the scene's sample count.
+// Bit 3 is never set otherwise: every sample is covered, as before.
+std::string smooth_foliage(std::string text) {
+  const std::string clip = "clip(oC0.w - g_AlphaThreshold);";
+  if (text.find(clip) == std::string::npos) return text;
+  const std::string target = "out float4 oC0 : SV_Target0";
+  const size_t sig = text.find(target);
+  if (sig == std::string::npos) return text;
+  text.insert(sig, "out uint oNativeMask : SV_Coverage, ");
+  const size_t body = text.find('{', sig);
+  if (body == std::string::npos) return text;
+  text.insert(body + 1, "\n\toNativeMask = 0xFFFFFFFFu;");
+  // c17.w: bits 0-7 the sample count; bit 8 soft cut-off instead of coverage (blended draws that don't write
+  // alpha: the alpha fades over the sharpened ramp, every sample covered); bits 16-31 the largest alpha change
+  // per pixel (x1000) still turned into coverage: above it (cut-outs far smaller than their texels, as a distant
+  // flower field) the hard cut is kept, as without the setting (0: no limit).
+  const std::string a2c =
+      clip + " [branch] if (g_SpecConstants() & 8u) { const uint w = g_NativeA2CSamples; const float fw = "
+             "max(fwidth(oC0.w), 1e-6); const float c = saturate(0.5 + (oC0.w - g_NativeA2CThreshold) / fw); "
+             "const uint n = max(w & 255u, 1u); const float fwmax = float(w >> 16) / 1000.0; "
+             "[branch] if (fw < 1.0 / 1024.0 || (fwmax > 0.0 && fw > fwmax)) { oNativeMask = oC0.w >= g_NativeA2CThreshold ? 0xFFFFFFFFu : 0u; } "
+             "else [branch] if (w & 256u) { oC0.w *= c; } "
+             "else { const uint k = uint(c * float(n) + 0.5); oNativeMask = k >= n ? 0xFFFFFFFFu : (1u << k) - 1u; } }";
+  for (size_t at = text.find(clip); at != std::string::npos; at = text.find(clip, at + a2c.size()))
+    text.replace(at, clip.size(), a2c);
+  return text;
+}
+
 // The HLSL the renderer needs, as GoldenEye's native/translate_shaders.ps1 makes it: the
 // spec constants and position scale/offset come from the shared constants
 // (c17.y, c18), alpha test is always compiled in (threshold 0 = off).
@@ -158,14 +190,17 @@ std::string patch_hlsl(std::string text, bool spirv) {
                  "#define g_SpecConstants() g_NativeSpecConstants");
     replace_once(text, "oPos.xy += g_HalfPixelOffset * oPos.w;",
                  "oPos.xy = oPos.xy * g_NativePosScale + g_NativePosOffset * oPos.w;");
-    return text;
+    text = "#define g_NativeA2CThreshold vk::RawBufferLoad<float>(g_PushConstants.SharedConstants + 280)\n"
+           "#define g_NativeA2CSamples vk::RawBufferLoad<uint>(g_PushConstants.SharedConstants + 284)\n" + text;
+    return smooth_foliage(text);
   }
   replace_once(text, "float g_AlphaThreshold : packoffset(c17.x);",
                "float g_AlphaThreshold : packoffset(c17.x); \\\n    uint g_NativeSpecConstants : packoffset(c17.y); \\\n"
+               "    float g_NativeA2CThreshold : packoffset(c17.z); \\\n    uint g_NativeA2CSamples : packoffset(c17.w); \\\n"
                "    float2 g_NativePosScale : packoffset(c18.x); \\\n    float2 g_NativePosOffset : packoffset(c18.z);");
   replace_once(text, "oPos.xy += g_HalfPixelOffset * oPos.w;",
                "oPos.xy = oPos.xy * g_NativePosScale + g_NativePosOffset * oPos.w;");
-  return text + "\nuint g_SpecConstants() { return g_NativeSpecConstants; }\n";
+  return smooth_foliage(text) + "\nuint g_SpecConstants() { return g_NativeSpecConstants; }\n";
 }
 
 // Bytes of its constant buffer a shader reads: the highest register its

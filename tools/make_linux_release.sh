@@ -34,6 +34,8 @@ cp "$PKG"/licenses/*.txt "$STAGE/licenses/"
 # shaders (Image Filter) are in the SDK's Vulkan presenter when it is built with
 # REXGLUE_OUTRUN_SPATIAL_FILTERS, and THIRD_PARTY_NOTICES.txt points at their licence files: they stay then.
 rm -f "$STAGE/licenses/LICENSE-D3D12MemoryAllocator.txt"
+# The steering wheel (igorgump's outrun-t598-wheel, DirectInput) is Windows-only too.
+rm -f "$STAGE/licenses/LICENSE-outrun-t598-wheel.txt"
 grep -aq guest_output_ffx "$SDKLIB/librexruntime.so" || rm -f "$STAGE/licenses/LICENSE-FidelityFX-"*.txt
 
 install -m 755 "$BUILD/outrun" "$RES/"
@@ -77,6 +79,10 @@ done
 if grep -aq guest_output_ffx "$RES/librexruntime.so" && ! ls "$STAGE/licenses/LICENSE-FidelityFX-"*.txt >/dev/null 2>&1; then
   echo "AUDIT: the FidelityFX shaders ship without their licence files" >&2; bad=1
 fi
+# The AI texture upscaler (ncnn with glslang, the PBRify model, stb) is built into the game: its licences ship.
+for n in ncnn glslang stb PBRify; do
+  [ -f "$STAGE/licenses/LICENSE-$n.txt" ] || { echo "AUDIT: LICENSE-$n.txt missing" >&2; bad=1; }
+done
 [ "$bad" = 0 ] || { echo "Release audit failed." >&2; exit 1; }
 
 (cd "$OUT/staging-linux" && tar --owner=0 --group=0 -czf "$OUT/$NAME.tar.gz" "OutRun Online Arcade")

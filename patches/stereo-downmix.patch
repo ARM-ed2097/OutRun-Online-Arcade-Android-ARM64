@@ -1,0 +1,117 @@
+diff --git a/include/rex/audio/conversion.h b/include/rex/audio/conversion.h
+index a9fa7bd..0212147 100644
+--- a/include/rex/audio/conversion.h
++++ b/include/rex/audio/conversion.h
+@@ -11,6 +11,7 @@
+ 
+ #pragma once
+ 
++#include <cmath>
+ #include <cstdint>
+ 
+ #include <rex/platform.h>
+@@ -40,39 +41,6 @@ inline void sequential_6_BE_to_interleaved_6_LE(float* output, const float* inpu
+   }
+ }
+ 
+-inline void sequential_6_BE_to_interleaved_2_LE(float* output, const float* input,
+-                                                size_t ch_sample_count) {
+-  assert_true(ch_sample_count % 4 == 0);
+-
+-  const __m128i byte_swap_shuffle =
+-      _mm_set_epi8(12, 13, 14, 15, 8, 9, 10, 11, 4, 5, 6, 7, 0, 1, 2, 3);
+-  const __m128 half = _mm_set1_ps(0.5f);
+-  const __m128 two_fifths = _mm_set1_ps(1.0f / 2.5f);
+-
+-  // put center on left and right, discard low frequency
+-  for (size_t sample = 0; sample < ch_sample_count; sample += 4) {
+-    // load 4 samples from 6 channels each
+-    __m128 fl = _mm_loadu_ps(&input[0 * ch_sample_count + sample]);
+-    __m128 fr = _mm_loadu_ps(&input[1 * ch_sample_count + sample]);
+-    __m128 fc = _mm_loadu_ps(&input[2 * ch_sample_count + sample]);
+-    __m128 bl = _mm_loadu_ps(&input[4 * ch_sample_count + sample]);
+-    __m128 br = _mm_loadu_ps(&input[5 * ch_sample_count + sample]);
+-    // byte swap
+-    fl = _mm_castsi128_ps(_mm_shuffle_epi8(_mm_castps_si128(fl), byte_swap_shuffle));
+-    fr = _mm_castsi128_ps(_mm_shuffle_epi8(_mm_castps_si128(fr), byte_swap_shuffle));
+-    fc = _mm_castsi128_ps(_mm_shuffle_epi8(_mm_castps_si128(fc), byte_swap_shuffle));
+-    bl = _mm_castsi128_ps(_mm_shuffle_epi8(_mm_castps_si128(bl), byte_swap_shuffle));
+-    br = _mm_castsi128_ps(_mm_shuffle_epi8(_mm_castps_si128(br), byte_swap_shuffle));
+-
+-    __m128 center_halved = _mm_mul_ps(fc, half);
+-    __m128 left = _mm_add_ps(_mm_add_ps(fl, bl), center_halved);
+-    __m128 right = _mm_add_ps(_mm_add_ps(fr, br), center_halved);
+-    left = _mm_mul_ps(left, two_fifths);
+-    right = _mm_mul_ps(right, two_fifths);
+-    _mm_storeu_ps(&output[sample * 2], _mm_unpacklo_ps(left, right));
+-    _mm_storeu_ps(&output[(sample + 2) * 2], _mm_unpackhi_ps(left, right));
+-  }
+-}
+ #else
+ inline void sequential_6_BE_to_interleaved_6_LE(float* output, const float* input,
+                                                 size_t ch_sample_count) {
+@@ -82,22 +50,38 @@ inline void sequential_6_BE_to_interleaved_6_LE(float* output, const float* inpu
+     }
+   }
+ }
++#endif
++
++// [OutRun] 5.1 -> stereo downmix (GitHub issue #15). The original code
++// scaled everything by 0.4 (fronts about -8 dB, centre about -14 dB), so
++// stereo output was much quieter than 5.1, and the non-x86 copy swapped the
++// surrounds. Standard downmix instead: L = FL + 0.707 C + 0.707 SL,
++// R = FR + 0.707 C + 0.707 SR, LFE dropped (as most 5.1 -> 2.0 downmixes do).
++// A soft limiter keeps the louder sum from clipping: samples up to 0.8 pass
++// unchanged, above that they bend smoothly towards 1.0.
++inline float stereo_soft_limit(float x) {
++  const float a = std::fabs(x);
++  if (!(a > 0.8f)) {
++    return x;
++  }
++  return std::copysign(0.8f + 0.2f * std::tanh((a - 0.8f) / 0.2f), x);
++}
++
+ inline void sequential_6_BE_to_interleaved_2_LE(float* output, const float* input,
+                                                 size_t ch_sample_count) {
+-  // Default 5.1 channel mapping is fl, fr, fc, lf, bl, br
++  // Default 5.1 channel mapping is fl, fr, fc, lfe, sl, sr
+   // https://docs.microsoft.com/en-us/windows/win32/xaudio2/xaudio2-default-channel-mapping
++  constexpr float kMinus3dB = 0.70710678f;
+   for (size_t sample = 0; sample < ch_sample_count; sample++) {
+-    // put center on left and right, discard low frequency
+-    float fl = rex::byte_swap(input[0 * ch_sample_count + sample]);
+-    float fr = rex::byte_swap(input[1 * ch_sample_count + sample]);
+-    float fc = rex::byte_swap(input[2 * ch_sample_count + sample]);
+-    float br = rex::byte_swap(input[4 * ch_sample_count + sample]);
+-    float bl = rex::byte_swap(input[5 * ch_sample_count + sample]);
+-    float center_halved = fc * 0.5f;
+-    output[sample * 2] = (fl + bl + center_halved) * (1.0f / 2.5f);
+-    output[sample * 2 + 1] = (fr + br + center_halved) * (1.0f / 2.5f);
++    const float fl = rex::byte_swap(input[0 * ch_sample_count + sample]);
++    const float fr = rex::byte_swap(input[1 * ch_sample_count + sample]);
++    const float fc = rex::byte_swap(input[2 * ch_sample_count + sample]);
++    const float sl = rex::byte_swap(input[4 * ch_sample_count + sample]);
++    const float sr = rex::byte_swap(input[5 * ch_sample_count + sample]);
++    const float center = kMinus3dB * fc;
++    output[sample * 2] = stereo_soft_limit(fl + center + kMinus3dB * sl);
++    output[sample * 2 + 1] = stereo_soft_limit(fr + center + kMinus3dB * sr);
+   }
+ }
+-#endif
+ 
+ }  // namespace rex::audio::conversion
+diff --git a/src/audio/sdl/sdl_audio_driver.cpp b/src/audio/sdl/sdl_audio_driver.cpp
+index 46719f3..2d2f369 100644
+--- a/src/audio/sdl/sdl_audio_driver.cpp
++++ b/src/audio/sdl/sdl_audio_driver.cpp
+@@ -93,6 +93,10 @@ bool SDLAudioDriver::Initialize() {
+     }
+   }
+ 
++  REXAPU_INFO("SDL audio output: {} Hz, {} channel(s){}", desired_spec.freq,
++              sdl_device_channels_,
++              sdl_device_channels_ == 2 ? " (5.1 -> stereo downmix)" : "");
++
+   if (!SDL_ResumeAudioDevice(sdl_device)) {
+     REXAPU_ERROR("SDL_ResumeAudioDevice() failed: {}", SDL_GetError());
+     return false;

@@ -34,6 +34,11 @@ inline constexpr uint32_t kAspectAuto = 0xFE504350, kAspect1610 = 0xFE504351, kA
 inline constexpr uint32_t kReflections = 0xFE504357, kReflUltra = 0xFE504358;
 // V-Sync (Graphics card; Off and On are the texts above).
 inline constexpr uint32_t kVsyncText = 0xFE504359;
+// Smooth Foliage and Smooth Picture (Graphics card, under Anti-Aliasing; Off and On are the texts above).
+inline constexpr uint32_t kSmoothFoliage = 0xFE504380, kSmoothPicture = 0xFE504381, kSmoothFxaa = 0xFE504382,
+                          kSmoothSmaa = 0xFE504383;
+// Vehicle Detail (Settings, main menu and pause menu; Original, High and Ultra are the texts above): vehicle_detail.cpp.
+inline constexpr uint32_t kVehicleDetail = 0xFE504390;
 // Button Prompts and Controller Icons (pad_icons.h), in the pause menu's Settings after its rows. Their own
 // setter ids, outside the SettingsValues rows (pc_menu.cpp answers them), and texts.
 inline constexpr uint32_t kButtonPromptsSetting = 1111, kControllerIconsSetting = 1112;
@@ -41,6 +46,16 @@ inline constexpr uint32_t kButtonPromptsText = 0xFE504480, kPromptsAutomatic = 0
                           kPromptsKeyboard = 0xFE504482, kPromptsController = 0xFE504483,
                           kControllerIconsText = 0xFE504484, kIconsXbox360 = 0xFE504485, kIconsXbox = 0xFE504486,
                           kIconsPlayStation = 0xFE504487, kIconsNintendo = 0xFE504488, kIconsSteamDeck = 0xFE504489;
+// The Textures card (after Graphics): texture dumps, texture packs and AI textures (texture_packs.h). Its rows are
+// settings 1048-1053 (pc_settings_store.h rows 24-29: after Vehicle Detail's 1044, 1045-1047 kept free). The Texture pack row's folder names are texts the game
+// asks for by kPackNameText + i, filled from textures\replacement when the menu is made (kMaxPacks at most).
+inline constexpr uint32_t kTexturesText = 0xFE5043A0, kTexturesDescription = 0xFE5043A1;
+inline constexpr uint32_t kAiTexturesLabel = 0xFE5043A2, kAi2x = 0xFE5043A3, kAi4x = 0xFE5043A4,
+                          kTexturePackLabel = 0xFE5043A5, kAllPacks = 0xFE5043A6, kOpenPackFolder = 0xFE5043A7,
+                          kOpenText = 0xFE5043A8, kDumpLabel = 0xFE5043A9, kDumpFormatLabel = 0xFE5043AA,
+                          kPngText = 0xFE5043AB, kDdsText = 0xFE5043AC, kOpenDumpsFolder = 0xFE5043AD;
+inline constexpr uint32_t kPackNameText = 0xFE5043B0;  // (0xFE5043B0-B5)
+inline constexpr unsigned kMaxPacks = 6;
 struct Text { uint32_t id; std::string_view value; };
 // Port-owned IDs, checked against the original English text table by the research test.
 inline constexpr Text kTexts[] = {
@@ -48,6 +63,7 @@ inline constexpr Text kTexts[] = {
     {0xFE504302, "Fullscreen"}, {0xFE504303, "Render Scale (restart)"},
     {0xFE504304, "1x"}, {0xFE504305, "2x"},
     {0xFE504306, "3x"}, {0xFE504307, "Show FPS"},
+    {0xFE504360, "25%"}, {0xFE504361, "50%"}, {0xFE504362, "75%"},
     {0xFE504308, "Off"}, {0xFE504309, "On"},
     {0xFE50430A, "Window Resolution"}, {0xFE50430B, "1280 x 720"},
     {0xFE50430C, "1920 x 1080"}, {0xFE50430D, "2560 x 1440"},
@@ -59,8 +75,10 @@ inline constexpr Text kTexts[] = {
     {kAspectAuto, "Auto"}, {kAspect1610, "16:10"}, {kAspect219, "21:9"}, {kAspect329, "32:9"},
     {kHudPosition, "HUD Position"}, {kHudEdges, "Screen Edges"}, {kHudCentred, "Centered 16:9"},
     {kReflections, "Reflections"}, {kReflUltra, "Ultra"}, {kVsyncText, "V-Sync"},
+    {kVehicleDetail, "Vehicle Detail"},
+    {kSmoothFoliage, "Smooth Foliage"}, {kSmoothPicture, "Smooth Picture"}, {kSmoothFxaa, "FXAA"}, {kSmoothSmaa, "SMAA"},
     {kGraphicsText, "Graphics"},
-    {kGraphicsDescription, "Adjust the render scale, filtering, anti-aliasing, reflections, HUD and V-Sync."},
+    {kGraphicsDescription, "Adjust the render scale, filtering, anti-aliasing and smoothing, reflections, HUD and V-Sync."},
     {kDisplayText, "Display"},
     {kDisplayDescription, "Adjust the display mode, window size, aspect ratio, frame rate and picture."},
     {kBindingsText, "Button Mapping"},
@@ -82,10 +100,17 @@ inline constexpr Text kTexts[] = {
     {kUpdateDescription, "See whether a newer version of the PC port is available."},
     {kSetupText, "Setup"},
     {kSetupDescription, "Close the game and open Setup: game files, save folder, language, fullscreen and shortcut."},
+    {kTexturesText, "Textures"},
+    {kTexturesDescription, "Experimental. Sharper textures, upscaled by AI on this PC from your own game files. "
+                           "A few signs stay original to keep them readable."},
+    {kAiTexturesLabel, "Upscale the game's textures"}, {kAi2x, "AI 2x"}, {kAi4x, "AI 4x"},
+    {kTexturePackLabel, "Texture pack"}, {kAllPacks, "All"}, {kOpenPackFolder, "Open pack folder"},
+    {kOpenText, "Open"}, {kDumpLabel, "Dump textures"}, {kDumpFormatLabel, "Dump format"}, {kPngText, "PNG"},
+    {kDdsText, "DDS"}, {kOpenDumpsFolder, "Open dumps folder"},
 };
 // Help & Options with the port's cards: Display and Graphics, whose native rows
 // are the PC settings (Settings keeps the game's own five rows, as on the Xbox
-// 360), Button Mapping, Check for Updates and Setup.
+// 360), Textures (after Graphics), Button Mapping, Check for Updates and Setup.
 struct OptionsScript {
   std::vector<uint8_t> bytes;
   // Where the patched script's shared row editor starts, and where native 47
@@ -93,5 +118,6 @@ struct OptionsScript {
   uint32_t editorStart = 0, spinnerPc = 0;
 };
 // Returns a new script. Never modifies input; rejects every unrecognized version.
-OptionsScript BuildOptionsScript(std::span<const uint8_t> original);
+// packs: the folders in textures\replacement the Texture pack row offers (0 to kMaxPacks).
+OptionsScript BuildOptionsScript(std::span<const uint8_t> original, unsigned packs = 0);
 }

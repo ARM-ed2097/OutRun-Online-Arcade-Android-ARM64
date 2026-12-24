@@ -3,7 +3,34 @@
 #pragma once
 
 const std::vector<std::pair<uint64_t, std::vector<Rect>>> kCells = {
-    {0x1EF05844465FA269ull, {  // speedometer dial
+    {0xD7FE7762B5CC649Bull, {  // speedometer dial (Dino 246 GTS)
+        {0, 0, 128, 128, 3},
+    }},
+    {0x62BEEDCD980ABD56ull, {  // speedometer dial (250 GTO)
+        {0, 0, 128, 128, 3},
+    }},
+    {0x723DA8527F027E0Full, {  // speedometer dial (288 GTO)
+        {0, 0, 128, 128, 3},
+    }},
+    {0x1BC004066663BAB5ull, {  // speedometer dial (360 Spider)
+        {0, 0, 128, 128, 3},
+    }},
+    {0xC383FBCFB48CA786ull, {  // speedometer dial (365 GTS/4 Daytona)
+        {0, 0, 128, 128, 3},
+    }},
+    {0x79F57795CF5077A9ull, {  // speedometer dial (512 BB)
+        {0, 0, 128, 128, 3},
+    }},
+    {0xA643C552A043DC19ull, {  // speedometer dial (F40)
+        {0, 0, 128, 128, 3},
+    }},
+    {0x1EF05844465FA269ull, {  // speedometer dial (F50)
+        {0, 0, 128, 128, 3},
+    }},
+    {0x3BDEF23D3AD5F100ull, {  // speedometer dial (Enzo Ferrari)
+        {0, 0, 128, 128, 3},
+    }},
+    {0xD93EC6BC04097AB7ull, {  // speedometer dial (Testarossa)
         {0, 0, 128, 128, 3},
     }},
     {0x97FFAFBB9F525669ull, {  // speedometer needle
@@ -49,6 +76,14 @@ const std::vector<std::pair<uint64_t, std::vector<Rect>>> kCells = {
         {384, 444, 24, 24, 3},
         {408, 444, 24, 24, 3},
         {422, 64, 62, 50, 3},
+        {310, 414, 30, 30, 3},
+    }},
+    {0xED74516E980E98A6ull, {  // REV sheet
+        {420, 178, 46, 22, 3},
+    }},
+    {0xF3A3C4ACE9420978ull, {  // REV lamp lit
+        {64, 0, 64, 64, 3},
+        {0, 0, 64, 64, 2},
     }},
     {0x4D23944303D91F91ull, {  // font sheet
         {72, 255, 24, 24, 3},
@@ -79,6 +114,9 @@ const std::vector<std::pair<uint64_t, std::vector<Rect>>> kCells = {
         {72, 231, 24, 24, 3},
         {463, 279, 18, 22, 3},
         {487, 301, 14, 14, 3},
+        {327, 301, 82, 18, 3},
+        {472, 438, 15, 12, 3},
+        {473, 439, 14, 10, 3},
     }},
     {0xFBB0D9D26BAA003Aull, {  // label sheet
         {0, 332, 126, 26, 3},

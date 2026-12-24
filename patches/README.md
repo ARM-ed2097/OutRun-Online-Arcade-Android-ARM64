@@ -1,7 +1,30 @@
 # Outrun SDK source patches
 
+`stereo-downmix.patch` (22 December 2026, GitHub issue #15) fixes quiet sound
+on stereo (2.0) outputs. When Windows reports a 2-channel playback device the
+SDL driver folds the game's 5.1 frames down to stereo in
+`include/rex/audio/conversion.h`. The SDK's version did
+(FL + SL + 0.5 C) * 0.4, so fronts came out about 8 dB and the centre about
+14 dB below what a 5.1 system plays (and its non-x86 copy swapped the
+surrounds). The patch replaces both copies with one scalar function:
+L = FL + 0.707 C + 0.707 SL, R = FR + 0.707 C + 0.707 SR, LFE dropped, then a
+soft limiter per sample (|x| <= 0.8 unchanged, above that
+0.8 + 0.2 tanh((|x| - 0.8) / 0.2), so it never passes 1.0). It also logs
+"SDL audio output: <rate> Hz, <n> channel(s)" once, so player logs show which
+path ran. 6-channel output is unchanged. `conversion.h` is only included by
+`src/audio/sdl/sdl_audio_driver.cpp`. `tools/Build-StereoDownmixRuntime.py`
+builds it as an isolated relink of the 0.9.3b runtime
+(out/release-runtime-0.9-v2, B665A892...): it proves the unmodified source
+rebuilds the linked object (apart from the COFF time stamp) and that the
+unchanged link command reproduces the parent DLL (apart from the PE time
+stamp), then swaps only sdl_audio_driver.cpp.obj. Output
+out/stereo-downmix-runtime-20261222 (unscrubbed 4D168980...; scrubbed and
+redacted as Make-Release does: 3E9F7B1A...). Linux and macOS build the SDK
+from source with the patches: apply this one too (not yet built there).
+
 `xma-start-latency.patch` (28 November 2026) adds the runtime cvar
-`xma_start_latency_us` (default 6000, 0 = old behaviour). On an Xbox 360 a
+`xma_start_latency_us` (default 0 since 21 December 2026, see below; 6000 = the
+original hold). On an Xbox 360 a
 freshly cleared XMA context gives its first audio a few milliseconds late.
 OutRun starts some voices loud and turns them down a frame later, so with
 instant decode that first loud frame is heard as a small pop (passing
@@ -18,6 +41,16 @@ rebuild to the linked objects (identical apart from the COFF time stamp),
 then replaces only xma_context.cpp.obj and xma_decoder.cpp.obj, keeps the
 wmapro_flush raw-XMA decoder object and checks the new DLL's decoder still
 points at wmapro_flush. Output out/xma-latency-runtime-20261128.
+
+21 December 2026: the default is now 0. The inline decode on a context kick
+skips a context that is still holding, so the game's audio thread waits for
+the worker sweep, which re-polls with a 1 ms timeout (about 15.6 ms at the
+default Windows timer resolution). Cornering starts 4 to 6 loops at once
+(groups 3, 4 and 5, about 30 starts a second), and a player capture
+(outrun_audio_capture, 44 s, Ryzen 9 3900X, 60 FPS) showed 15 submission
+stalls of 31 to 125 ms (0.84 s behind in total) at those starts: every sound,
+music included, cut out while the PCM itself had no silent block. With
+xma_start_latency_us = 0 the same route gave 0 stalls and no audible cuts.
 
 `ffmpeg-xmaframes-reset.patch` registers the missing raw-XMA codec reset
 callback in the pinned FFmpeg submodule. The runtime already requests a
@@ -119,3 +152,16 @@ on every write-watch fault (MMIOHandler::ExceptionCallback, under the global loc
 protected range. They now ask the kernel for the one mapping with the PROCMAP_QUERY ioctl (Linux 6.11, SteamOS
 3.7 and later; struct defined locally because the build's headers are 6.8), falling back to the old parse on
 an older kernel. Steps for both: tools/linux/build-next.sh.
+
+`sdk-old-kernel.patch` (23 December 2026, Linux only, after sdk-procmap-query.patch; not with sdk-macos.patch, which
+changes the same file): kernels before 4.17 ignore MAP_FIXED_NOREPLACE, so AllocFixed's mmap over an existing
+mapping succeeded somewhere else instead of failing with EEXIST, and the range asked for never got its access. On an
+Android phone (Linux 4.14) Exit Game froze: a new thread's stack lay over an old guard page and its fill faulted
+for ever. A result at another address is now unmapped and handled as EEXIST. The /proc/self/maps fallback for
+kernels without PROCMAP_QUERY also reads the file with read() and parses it by hand, as every write-watch fault
+goes through it there.
+
+`sdk-arm64-barriers.patch` (23 December 2026, ARM64 only, for the SDK that generates the code): the code generator
+wrote nothing for sync, lwsync and eieio, which is enough on x86 only. They become sequentially consistent,
+acquire-release and release fences. On x86 the first would cost a real fence for nothing, so leave it out there.
+Steps for both: docs/LINUX-ARM64.md.

@@ -1,0 +1,14 @@
+SMAA: Enhanced Subpixel Morphological Antialiasing
+Jorge Jimenez, Jose I. Echevarria, Belen Masia, Fernando Navarro, Diego Gutierrez. MIT licence (LICENSE.txt).
+Source: https://github.com/iryoku/smaa, commit 71c806a838bdd7d517df19192a20f0c61b3ca29d (2013-11-06), unmodified.
+Downloaded 23 Dec 2026 from raw.githubusercontent.com (j approved the download).
+
+SHA256
+4db53d92ef0b45661f8450303589ffabce93c352cae4282a6f32dd2b80efbeb9  SMAA.hlsl
+1933bf43ce86ba71f7ed5f0fa94b148610c634dc3395b9bc67a817d51ee73af2  AreaTex.h
+1fac315ab5f87b60083c9b8387af17f056204d3d1bf21500f2acc5b3e8c1a37a  SearchTex.h
+2b848b67ba50ac40b53e11cf1ccdaee2a190ca83b4652cba695a5f1ce81f52ae  LICENSE.txt
+
+Used by Smooth Picture = SMAA (gpu_native_post_aa 2, src/native_gpu.cpp). tools/embed_smaa.py turns
+SMAA.hlsl into src/smaa_embed.h (raw-string pieces, non-ASCII comment bytes replaced); the textures'
+byte arrays are included from AreaTex.h / SearchTex.h as they are.
