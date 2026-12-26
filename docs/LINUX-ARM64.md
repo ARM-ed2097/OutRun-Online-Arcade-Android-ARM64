@@ -2,8 +2,9 @@
 
 The Linux port, cross-built for 64-bit ARM. Tested on one device: a rooted Samsung Galaxy A70 (Snapdragon 675,
 Adreno 612, Android 15, Linux 4.14), where races are playable with the 3D picture at 50 % of the game's own
-size. It is not an Android app: the Linux program runs in a small glibc root on the phone and shows its picture
-through an X server. Other ARM64 Linux machines should work and are untested.
+size. This is not the Android app ([ANDROID.md](ANDROID.md)): the Linux program runs in a small glibc root on the phone and shows its picture
+through an X server. For Orange Pi, Raspberry Pi and other
+boards, see [ARM-BOARDS.md](ARM-BOARDS.md): none has been tested.
 
 As everywhere in this project, the game's code is generated from your own `default.xex` and no game file is
 included.
@@ -76,7 +77,7 @@ from uncached memory. The 31 FPS also need every thread of the game except the d
 (`taskset`, from outside the game); without that the screen got 1 to 20 FPS, in bursts. `outrun_big_little` alone
 does not do this.
 
-The same game code in a private Android build, which draws straight to the Android window, shows 49.5 FPS on the
+The same game code in the [Android app](ANDROID.md), which draws straight to the Android window, shows 49.5 FPS on the
 screen in a race at 50 %, with no gap over 33 ms; the graphics chip is then 99 % busy at its full clock. That build
 is where the commit patch and the waterfall fix were checked on the phone. For this Linux build they were compiled
 and started under qemu only.

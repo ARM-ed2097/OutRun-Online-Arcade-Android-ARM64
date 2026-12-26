@@ -1,3 +1,72 @@
+# OutRun Online Arcade on Android and ARM64
+
+> **Agents:** start with [AGENTS.md](AGENTS.md). It explains how to adapt this build to another device.
+
+This is a fork of [CaiusCodes' PC port](https://github.com/CaiusCodes/Outrun-Online-Arcade-XBLA-PC-Recomp), based on
+version 0.9.4. It adds a native Android app with touch controls. No emulator, no root. The original README follows
+[below](#outrun-online-arcade-xbla-pc-recomp): for Windows, Linux PC or Steam Deck, use the original project.
+
+<img src="docs/screenshots/phone-landscape.jpg" alt="A race on the Galaxy A70, held sideways, with the touch controls" width="100%">
+
+**There is no APK to download.** The game's code is generated from your own copy and ends up inside the APK. You build
+yours, for yourself.
+
+**If you want to support the original author**, CaiusCodes, who made the port this is built on:
+[ko-fi.com/caiuscodes](https://ko-fi.com/caiuscodes)
+
+### What this fork adds
+
+- **Android app:** its own icon, drawing straight to the screen. Android 11 or newer.
+- **Touch controls**, sideways or upright. They disappear when a gamepad is connected and come back at a touch.
+- **Picture upright:** 4:3 or 16:9, switched by a button without a restart.
+- **Fixes for Adreno chips and older kernels:** flickering waterfalls, and short freezes with each sound effect.
+- **Guides** to build, tune and adapt it to other ARM64 devices.
+
+Render Scale below 1x, which phones need, is in the original project since 0.9.4.
+
+| Upright, 4:3 | Upright, 16:9 |
+|---|---|
+| <img src="docs/screenshots/phone-portrait-4-3.jpg" alt="Upright, 4:3 picture at the top, controls below" width="260"> | <img src="docs/screenshots/phone-portrait-16-9.jpg" alt="Upright, 16:9 picture at the top, controls below" width="260"> |
+
+### Performance
+
+Measured in a race on a Samsung Galaxy A70, a mid-range phone from 2019 (Snapdragon 675, Adreno 612), with 2x
+anti-aliasing. **These figures and the screenshots are from version 0.9.3b.** On 0.9.4
+the app has been compiled, not yet played on the phone.
+
+| Render Scale | Upright, 16:9 | Sideways, 16:9 | Sideways, full screen |
+|---|---|---|---|
+| 25% | 58 FPS | | |
+| **50%** | **56 FPS** | **51 FPS** | **46 FPS** |
+| 75% | 31 FPS | | |
+| 1x (720p) | 20 FPS | | 16 FPS |
+
+### Devices
+
+| | Status |
+|---|---|
+| Galaxy A70 | Tested, playable (0.9.3b) |
+| Other phones with Adreno 6xx or 7xx, Android 11+ | Expected to work, not tested |
+| Phones with Mali, Xclipse or PowerVR | Unknown |
+| Orange Pi 5 (RK3588) | Has what the game needs on paper, not tested |
+| Raspberry Pi 4 and 5 | Not yet: the graphics driver lacks a feature the renderer needs |
+
+### Guides
+
+| | |
+|---|---|
+| [ANDROID.md](docs/ANDROID.md) | Build and install the app |
+| [TUNING.md](docs/TUNING.md) | Settings and measurements, with the A70 as the example |
+| [ARM-BOARDS.md](docs/ARM-BOARDS.md) | Orange Pi, Raspberry Pi and other boards |
+| [LINUX-ARM64.md](docs/LINUX-ARM64.md) | Build the Linux ARM64 program |
+| [AGENTS.md](AGENTS.md) | Guide for coding agents |
+
+Problems with the Android app or ARM64: open an issue here. Problems with the PC version: in the original project.
+
+---
+
+<!-- The original README starts here -->
+
 <div align="center">
 
 # OutRun Online Arcade XBLA PC Recomp
