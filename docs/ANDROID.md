@@ -139,7 +139,7 @@ code. Without one, expect somewhat less; the difference was not measured. To use
 
 ## Not tested
 
-- Version 0.9.4 beyond the menus and the start of one race, held sideways.
+- Version 0.9.4 beyond the menus and short races, sideways and upright.
 - The **Textures** card (AI upscaling, texture packs): it is compiled in, nobody tried it on a phone.
 - Any phone other than the A70, and any graphics chip other than the Adreno 612.
 - `install.sh`: on the test phone the files were copied another way, with root.

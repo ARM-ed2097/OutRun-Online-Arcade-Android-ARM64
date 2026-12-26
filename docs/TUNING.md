@@ -29,7 +29,7 @@ Beach, 25 December 2026, version 0.9.3b, with no other app at work:
 | 1x | 2x | sideways | full screen, 20:9 | 1600x720 | 15.9 FPS | 99% at 745 MHz |
 
 - One run each. A repeat of the third row gave 56.2 FPS.
-- Version 0.9.4, 26 December 2026, one run with the settings of the fifth row: 49.0 FPS.
+- Version 0.9.4, 26 December 2026, one run with the settings of the fourth row: 49.0 FPS.
 - Over two complete races of four minutes at 50%, 2x, 16:9, the game's own counter averaged 49 FPS. Its slowest
   two-second stretch was about 34.
 - Anti-aliasing 2x costs almost nothing at this size.
