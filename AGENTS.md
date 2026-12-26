@@ -5,7 +5,7 @@ which order, and where things are. The details are in the pages it links to.
 
 The project: OutRun Online Arcade (Xbox 360) recompiled to native code. This repository is a fork of
 [CaiusCodes' PC port](https://github.com/CaiusCodes/Outrun-Online-Arcade-XBLA-PC-Recomp) that adds an Android app and
-more for ARM64. It follows version 0.9.4. The one device it was tuned on is a Samsung Galaxy A70, with version 0.9.3b.
+more for ARM64. It follows version 0.9.4. The one device it was tuned on is a Samsung Galaxy A70.
 
 ## Rules
 

@@ -3,9 +3,8 @@
 OutRun as an ordinary Android app: an APK with its own icon, drawing straight to the screen. No root, no Termux, no
 X server. It is the same game code as the Windows and Linux builds, at version 0.9.4.
 
-Tested on **one phone**: a Samsung Galaxy A70 (Snapdragon 675, Adreno 612, 6 GB, Android 15), with version 0.9.3b. On 0.9.4 the app
-has been compiled, not yet played on the phone. Everything said below
-about other phones comes from reading the code, not from trying them.
+Tested on **one phone**: a Samsung Galaxy A70 (Snapdragon 675, Adreno 612, 6 GB, Android 15). Most tests
+were made with version 0.9.3b, a short one with 0.9.4. Everything said below about other phones comes from reading the code, not from trying them.
 
 There is **no APK to download**, and there will not be one: the game's code is generated from your own `default.xex`
 and ends up inside the APK. You build yours, from your own copy of the game, for yourself. Please do not share it.
@@ -88,6 +87,9 @@ You need:
 5. **Pack and sign.** `tools/android/make-apk.sh` writes `~/outrun/apk/outrun.apk`. The first run makes a signing key,
    `outrun-apk-key.p12`: keep it, or Android refuses your next version as an update.
 
+`build-game.sh` also downloads [ncnn](https://github.com/Tencent/ncnn), which the original's AI texture upscaler uses. To
+build offline, get tag 20261020 with its `glslang` submodule and add `-DOUTRUN_NCNN_SOURCE=<folder>` to its `cmake` line.
+
 After a change in the game, only `build-game.sh` and `make-apk.sh` run again.
 
 ## Install it
@@ -137,7 +139,8 @@ code. Without one, expect somewhat less; the difference was not measured. To use
 
 ## Not tested
 
-- Version 0.9.4 on a phone. Its AI texture upscaler (ncnn, which CMake downloads) was left out of the test build.
+- Version 0.9.4 beyond the menus and the start of one race, held sideways.
+- The **Textures** card (AI upscaling, texture packs): it is compiled in, nobody tried it on a phone.
 - Any phone other than the A70, and any graphics chip other than the Adreno 612.
 - `install.sh`: on the test phone the files were copied another way, with root.
 - `make-apk.sh` with Google's own SDK tools: it ran here with stand-ins for some of them.

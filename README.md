@@ -31,8 +31,8 @@ Render Scale below 1x, which phones need, is in the original project since 0.9.4
 ### Performance
 
 Measured in a race on a Samsung Galaxy A70, a mid-range phone from 2019 (Snapdragon 675, Adreno 612), with 2x
-anti-aliasing. **These figures and the screenshots are from version 0.9.3b.** On 0.9.4
-the app has been compiled, not yet played on the phone.
+anti-aliasing. The table and the screenshots are from version 0.9.3b. Version 0.9.4 runs on
+the same phone: 49 FPS at 50% sideways in 16:9, in one short run.
 
 | Render Scale | Upright, 16:9 | Sideways, 16:9 | Sideways, full screen |
 |---|---|---|---|
@@ -45,7 +45,7 @@ the app has been compiled, not yet played on the phone.
 
 | | Status |
 |---|---|
-| Galaxy A70 | Tested, playable (0.9.3b) |
+| Galaxy A70 | Tested, playable |
 | Other phones with Adreno 6xx or 7xx, Android 11+ | Expected to work, not tested |
 | Phones with Mali, Xclipse or PowerVR | Unknown |
 | Orange Pi 5 (RK3588) | Has what the game needs on paper, not tested |
