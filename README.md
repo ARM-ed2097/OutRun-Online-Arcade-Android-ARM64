@@ -18,10 +18,10 @@ yours, for yourself.
 
 - **Android app:** its own icon, drawing straight to the screen. Android 11 or newer.
 - **Touch controls**, sideways or upright. They disappear when a gamepad is connected and come back at a touch.
-- **The picture follows the phone, without a restart.** Upright, a button switches between 4:3 and 16:9 at once, even in
-  a race, and your choice is remembered. With 4:3 chosen, turn the phone sideways and it becomes 16:9 by itself; turn it
-  back and it is 4:3 again. The race display (time, score, speedometer) moves to fit. In the PC version, a change of
-  Aspect Ratio needs a restart.
+- **The picture follows the phone, without a restart.** Upright, a button switches between 4:3 and 16:9 (or 21:9)
+  at once, even in a race, and your choice is remembered. With 4:3 chosen, turn the phone sideways and it becomes wide by
+  itself; turn it back and it is 4:3 again. The race display (time, score, speedometer) moves to fit. In the PC version,
+  a change of Aspect Ratio needs a restart.
 - **Fixes for Adreno chips and older kernels:** flickering waterfalls, and short freezes with each sound effect.
 - **Guides** to build, tune and adapt it to other ARM64 devices.
 

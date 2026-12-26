@@ -45,19 +45,20 @@ An Adreno chip that Turnip does not know (5xx and older, or a very new one) need
 
 | | Sideways | Upright |
 |---|---|---|
-| Picture | fills the screen, or 16:9 in the middle | at the top, 4:3 or 16:9 |
+| Picture | fills the screen, or 16:9 in the middle | at the top, 4:3 or wide |
 | Steering | arrows on the left | arrows on the left, a little higher than the pedals |
 | Pedals | on the right; the large one accelerates | the same |
-| Other buttons | view and pause, top right | view, pause and the 4:3 / 16:9 switch, under the picture |
+| Other buttons | view and pause, top right | view, pause and the 4:3 / wide switch, under the picture |
 
 - Choose **Automatic** gears: there are no gear buttons.
-- In the menus the controls become a D-pad, A and B. Touching the menu itself works too.
-- To fill a wide screen held sideways, set **Aspect Ratio** to Auto in the Graphics menu. It takes effect at the next
-  start.
-- The 4:3 / 16:9 switch works at once, without a restart, and is remembered. It only exists upright: with 4:3 chosen, the
-  picture becomes 16:9 when you turn the phone sideways, and 4:3 again when you turn it back. The game always draws its
-  16:9 picture; for 4:3 the app shows the middle of it, which is what the game's own 4:3 shows, and the race display
-  moves in (`ultrawide::Crop` in `src/ultrawide.cpp`).
+- In the menus the controls become a D-pad, A and B. Touching a line of the menu works too.
+- To fill a wide screen held sideways, set **Aspect Ratio** to Auto or 21:9 in the Graphics menu. It takes effect at the
+  next start.
+- The switch goes between 4:3 and the wide picture chosen in that menu: 16:9, or 21:9 for example. It works at once,
+  without a restart, and is remembered. It only exists upright: with 4:3 chosen, the picture becomes wide when you turn
+  the phone sideways, and 4:3 again when you turn it back. The game always draws the wide picture; for 4:3 the app shows
+  the middle of it, which is what the game's own 4:3 shows, and the race display moves in (`ultrawide::Crop` in
+  `src/ultrawide.cpp`).
 - A connected gamepad hides the controls. A touch brings them back.
 
 ## Build it

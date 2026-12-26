@@ -16,7 +16,7 @@ final class TouchPad {
 
     /** Aspect Ratio in the game's menus: 1 is 4:3. */
     static native int chosen();
-    /** Only the middle 4:3 of a 16:9 picture is on the screen: the game moves its race display in. */
+    /** Only the middle 4:3 of a wide picture is on the screen: the game moves its race display in. */
     static native void crop(boolean on);
 
     private TouchPad() {}

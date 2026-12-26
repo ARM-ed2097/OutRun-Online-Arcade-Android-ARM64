@@ -45,7 +45,7 @@ final class TouchControls extends View {
     private final View picture;
     private boolean narrow;          // 4:3 chosen with the switch (upright only)
     private boolean cropped, settingsRead;
-    private final RectF format = new RectF();  // the 4:3 / 16:9 switch; empty when there is none
+    private final RectF format = new RectF();  // the 4:3 / wide switch; empty when there is none
     private float shape = 16 / 9f;   // the picture's width for its height (Aspect Ratio)
 
     private final SparseIntArray fingers = new SparseIntArray();  // finger -> what it went down on
@@ -145,10 +145,13 @@ final class TouchControls extends View {
     }
 
     /**
-     * The switch: 4:3 is the middle of the game's 16:9 picture (its own 4:3 shows the same), so it needs no restart: the
+     * The switch: 4:3 is the middle of the game's wide picture (its own 4:3 shows the same), so it needs no restart: the
      * game's view gets wider than the screen and its sides stay outside.
      */
-    private boolean canSwitch() { return Math.abs(shape - 16 / 9f) < 0.01f; }
+    private boolean canSwitch() { return shape > 4 / 3f + 0.01f; }
+
+    /** The wide side of the switch, as the game's menus call it. */
+    private String wideName() { return shape > 3 ? "32:9" : shape > 1.9f ? "21:9" : shape > 1.7f ? "16:9" : "16:10"; }
 
     /** Picking an Aspect Ratio in the game's menus moves the switch; after that, the switch's last place counts. */
     private void followMenus() {
@@ -334,7 +337,7 @@ final class TouchControls extends View {
         text.setColor(narrow ? 0xFFFFFFFF : 0x99FFFFFF);
         c.drawText("4:3", (format.left + middle) / 2, y, text);
         text.setColor(narrow ? 0x99FFFFFF : 0xFFFFFFFF);
-        c.drawText("16:9", (middle + format.right) / 2, y, text);
+        c.drawText(wideName(), (middle + format.right) / 2, y, text);
     }
 
     @Override protected void onDraw(Canvas c) {

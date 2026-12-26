@@ -306,7 +306,7 @@ void LoadPrototypeSettings(const std::filesystem::path& configPath) {
     REXLOG_INFO("Game language: {} (user_language = {})", name, language);
   }
 #if defined(__ANDROID__)
-  const bool fourByThree=false;  // 4:3 is the middle of the 16:9 frame, shown or not at once (ultrawide::Crop, TouchControls.java)
+  const bool fourByThree=false;  // 4:3 is the middle of the wide frame, shown or not at once (ultrawide::Crop, TouchControls.java)
 #else
   const bool fourByThree=rex::cvar::GetFlagByName("outrun_aspect")=="1";
 #endif

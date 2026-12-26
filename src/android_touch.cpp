@@ -144,7 +144,7 @@ extern "C" JNIEXPORT jint JNICALL Java_outrun_recomp_TouchPad_chosen(JNIEnv*, jc
   return std::atoi(rex::cvar::GetFlagByName("outrun_aspect").c_str());
 }
 
-// Shows 4:3 out of the 16:9 picture (the app hides the sides).
+// Shows 4:3 out of the wide picture (the app hides the sides).
 extern "C" JNIEXPORT void JNICALL Java_outrun_recomp_TouchPad_crop(JNIEnv*, jclass, jboolean on) {
   outrun::ultrawide::Crop(on);
 }
