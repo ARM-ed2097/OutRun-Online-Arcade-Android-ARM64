@@ -44,6 +44,15 @@ uint32_t FooterAction(const std::vector<FooterButton>& items,const Click& click)
   return 0;
 }
 struct Plan {uint32_t script=0;int target=-1;uint64_t deadline=0,readyAt=0;uint32_t action=0x100;bool vertical=false;uint64_t epoch=0;} plan;
+// Rows the pointer changes on frames in a row can leave the game's menu drawn in two versions, one frame out of two: the
+// old row and the new one light up in turn, until the menu closes (seen on Android: a tap on Exit Game from Resume Game).
+// So there, after each step, it leaves the selection alone for a few polls, one poll a frame.
+#if defined(__ANDROID__)
+constexpr int kStepRest=3;
+#else
+constexpr int kStepRest=0;
+#endif
+int stepRest=0;
 uint32_t ArrayEntry(uint8_t* base,uint32_t array,int index,uint32_t type=~0u) {
   if(array<0x10000000 || array>0x80000000 || index<0 || REX_LOAD_U32(array)>64 || uint32_t(index)>=REX_LOAD_U32(array))return 0;
   const auto data=REX_LOAD_U32(array+8);
@@ -79,6 +88,11 @@ std::vector<FooterButton> Footer(){
 void Clear(){std::lock_guard lock(mutex);clicks.clear();wheel.clear();hover.reset();wheelDeadline=0;wheelReadyAt=0;wheelScript=0;++cancelEpoch;}
 void Push(Click c){if(inputHeld)return;std::lock_guard lock(mutex);hover.reset();if(clicks.size()<8)clicks.push_back(c);}
 void Move(float x,float y){
+#if defined(__ANDROID__)
+  // A finger taps, it does not hover. Its small movements while it is down arrive as mouse moves: a box that opened under
+  // it (Exit Game's Yes and No) kept changing rows.
+  (void)x;(void)y;return;
+#endif
   if(inputHeld)return;
   std::lock_guard lock(mutex);
   if(!std::isfinite(x) || !std::isfinite(y))return;
@@ -158,7 +172,9 @@ uint32_t Input(uint32_t vm,uint8_t* base,uint32_t original) {
       selectHover(true,[&](float x,float y){return x>=390 && x<=940 && y>=344 && y<432?int((y-344)/44):-1;});
       if(plan.target<0)return 0;
       if(plan.script!=script || !plan.vertical || GetTickCount64()>plan.deadline){plan={};return 0;}
+      if(stepRest>0){--stepRest;return 0;}
       if(current==plan.target){const auto action=plan.action;plan={};return action;}
+      stepRest=kStepRest;
       return current<plan.target?2:1;
     }
   }
@@ -188,7 +204,9 @@ uint32_t Input(uint32_t vm,uint8_t* base,uint32_t original) {
       selectHover(true,[&](float x,float y){return x>=255 && x<=1005 && y>=firstTop && y<footerTop?int((y-firstTop)/48):-1;});
       if(plan.target<0)return 0;
       if(plan.script!=script || !plan.vertical || GetTickCount64()>plan.deadline){plan={};return 0;}
+      if(stepRest>0){--stepRest;return 0;}
       if(current==plan.target){const auto action=plan.action;plan={};return action;}
+      stepRest=kStepRest;
       return current<plan.target?2:1;
     }
     plan={};Clear();return 0;
@@ -228,7 +246,9 @@ uint32_t Input(uint32_t vm,uint8_t* base,uint32_t original) {
       selectHover(true,[&](float x,float y){return x>=255 && x<=1005 && y>=firstTop && y<footerTop?int((y-firstTop)/48):-1;});
       if(plan.target<0)return original;
       if(plan.script!=script || !plan.vertical || GetTickCount64()>plan.deadline){plan={};return original;}
+      if(stepRest>0){--stepRest;return 0;}
       if(current==plan.target){const auto action=plan.action;plan={};return action;}
+      stepRest=kStepRest;
       return current<plan.target?2:1;
     }
   }

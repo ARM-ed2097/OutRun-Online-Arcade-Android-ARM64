@@ -155,7 +155,13 @@ bool KeyboardActive() {
       continue;
     if (keys[k]) return true;
   }
+#if defined(__ANDROID__)
+  // A finger on the menus arrives as a mouse button. The prompts keep the controller's icons: the touch controls have the
+  // same buttons.
+  return false;
+#else
   return SDL_GetMouseFocus() && SDL_GetMouseState(nullptr, nullptr) != 0;
+#endif
 }
 
 void Poll(SDL_JoystickID& current, std::vector<SDL_JoystickID>& known) {
