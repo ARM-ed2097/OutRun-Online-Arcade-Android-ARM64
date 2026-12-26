@@ -54,7 +54,10 @@ An Adreno chip that Turnip does not know (5xx and older, or a very new one) need
 - In the menus the controls become a D-pad, A and B. Touching the menu itself works too.
 - To fill a wide screen held sideways, set **Aspect Ratio** to Auto in the Graphics menu. It takes effect at the next
   start.
-- The 4:3 / 16:9 switch works at once, without a restart. It only exists upright.
+- The 4:3 / 16:9 switch works at once, without a restart, and is remembered. It only exists upright: with 4:3 chosen, the
+  picture becomes 16:9 when you turn the phone sideways, and 4:3 again when you turn it back. The game always draws its
+  16:9 picture; for 4:3 the app shows the middle of it, which is what the game's own 4:3 shows, and the race display
+  moves in (`ultrawide::Crop` in `src/ultrawide.cpp`).
 - A connected gamepad hides the controls. A touch brings them back.
 
 ## Build it
