@@ -52,6 +52,8 @@ void NoteCarDrawn();
 // false (state untouched) when that device has no custom bindings or no race
 // is under way.
 bool ApplyController(rex::input::X_INPUT_STATE* state);
+// The same for the touch controls (android_touch.cpp): never the custom bindings, which are for a real controller.
+bool ApplyTouch(rex::input::X_INPUT_STATE* state);
 bool ApplyKeyboard(rex::input::X_INPUT_STATE* state, uint16_t startBits);
 
 // The Button Mapping box's controller reader: every input of pad `user` as the

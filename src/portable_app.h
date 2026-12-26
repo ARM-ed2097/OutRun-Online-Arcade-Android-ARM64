@@ -79,6 +79,9 @@ class OutrunPortableApp : public rex::ReXApp {
     outrun::update_prompt::Initialize(imgui_drawer(), window());
     outrun::bindings_prompt::Initialize(imgui_drawer(), window());  // after update_prompt (test open= handler)
     outrun::exit_game::Initialize(window());
+#if defined(__ANDROID__)
+    outrun::touch::Initialize(window());
+#endif
     // The game frame (Aspect Ratio) before pc_menu sizes the window for it.
     outrun::ultrawide::Initialize(window());
     outrun::pc_menu::InitializePrototype(runtime(), window());
@@ -90,6 +93,9 @@ class OutrunPortableApp : public rex::ReXApp {
   }
   void OnShutdown() override {
     outrun::recomp_achievements::Stop();
+#if defined(__ANDROID__)
+    outrun::touch::Shutdown();
+#endif
     outrun::pad_icons::Stop();
     outrun::wheel::Stop();  // its forces end with the game
     outrun::multiplayer::Shutdown();

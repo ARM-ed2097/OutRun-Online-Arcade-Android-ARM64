@@ -1,3 +1,4 @@
+#include "ultrawide.h"
 #include "build_label.h"
 #include "menu_pointer.h"
 #include "ui_font.h"
@@ -96,7 +97,8 @@ class Fps final : public rex::ui::ImGuiDialog {
     const float size=ImGui::GetFontSize()*std::max(1.f,std::round(io.DisplaySize.y/720.f*1.5f));
     const ImVec2 extent=font->CalcTextSizeA(size,FLT_MAX,0,text);
     const float pad=4*std::max(1.f,io.DisplaySize.y/720.f);
-    const ImVec2 at(std::floor(io.DisplaySize.x-10-extent.x-2*pad),10);
+    const float hidden=outrun::ultrawide::Cropped()?io.DisplaySize.x/8:0;  // (4:3 shown out of a 16:9 picture)
+    const ImVec2 at(std::floor(io.DisplaySize.x-hidden-10-extent.x-2*pad),10);
     auto* draw=ImGui::GetForegroundDrawList();
     draw->AddRectFilled(at,ImVec2(at.x+extent.x+2*pad,at.y+extent.y+2*pad),IM_COL32(0,0,0,128),3);
     draw->AddText(font,size,ImVec2(at.x+pad,at.y+pad),IM_COL32(255,255,255,255),text);

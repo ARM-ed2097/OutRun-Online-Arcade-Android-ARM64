@@ -27,6 +27,7 @@
 // menus get no input (pointer::inputHeld), and it is held until the answering
 // press is released.
 #include "update_prompt.h"
+#include "ultrawide.h"
 #include "posix_platform.h"
 #include "keyboard_prompt.h"
 #include "menu_footer.h"
@@ -439,7 +440,7 @@ class Prompt final : public rex::ui::ImGuiDialog {
     auto at = [&](float x, float y) { return ImVec2(std::floor(origin.x + x * scale), std::floor(origin.y + y * scale)); };
     ImDrawList* draw = ImGui::GetForegroundDrawList();
     const Bar bar(draw, scale);
-    const float panelW = std::min(kPanelW, gameW - 40);
+    const float panelW = std::min(kPanelW, (outrun::ultrawide::Cropped() ? 960.f : gameW) - 40);
     const auto titleLines = Wrap(bar, title, (panelW - 60) * scale, 30);
     const auto detailLines = Wrap(bar, detail, (panelW - 60) * scale, 25);
     const float textH = 30 + kLine * float(titleLines.size()) + 8 + kDetailLine * float(detailLines.size()) + 6;

@@ -713,6 +713,9 @@ void place_thread([[maybe_unused]] bool fast) {
   if (!cores.mixed) return;
   const bool placed = sched_setaffinity(0, sizeof(cpu_set_t), fast ? &cores.fast : &cores.slow) == 0;
   const bool ranked = setpriority(PRIO_PROCESS, id_t(syscall(SYS_gettid)), fast ? -10 : 10) == 0;
+#if defined(__ANDROID__)
+  if (fast) setenv("OUTRUN_DRAW_THREAD", std::to_string(syscall(SYS_gettid)).c_str(), 1);  // (android_start.cpp)
+#endif
   if (fast)
     REXKRNL_INFO("ORNATIVE drawing thread: fast cores {}, priority {}", placed ? "set" : "refused",
                  ranked ? "raised" : "not raised (not allowed)");
@@ -13586,7 +13589,14 @@ void wait_for_vblank() {
   last = g_vblanks.load(std::memory_order_acquire);
 }
 
+#if defined(__ANDROID__)
+void AndroidWaitForeground();  // android_start.cpp: the game stands still while the app is in the background
+#endif
+
 extern "C" REX_FUNC(sub_82293A10) {
+#if defined(__ANDROID__)
+  AndroidWaitForeground();
+#endif
   static LARGE_INTEGER freq{}, last{};
   if (!freq.QuadPart) QueryPerformanceFrequency(&freq);
   LARGE_INTEGER t0, t1;

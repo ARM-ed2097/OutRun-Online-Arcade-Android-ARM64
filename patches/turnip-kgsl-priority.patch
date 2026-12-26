@@ -1,0 +1,23 @@
+--- a/src/freedreno/vulkan/tu_knl_kgsl.cc
++++ b/src/freedreno/vulkan/tu_knl_kgsl.cc
+@@ -56,6 +56,11 @@
+               KGSL_CONTEXT_PREAMBLE,
+    };
+ 
++   /* KGSL: 1 is the highest priority, 15 the lowest, 0 undefined (= 8). Four values share a ringbuffer,
++    * so 4 preempts the default 8. */
++   if (queue->priority <= 1)  /* HIGH or REALTIME (MEDIUM is 2 of 0-3) */
++      req.flags |= 4u << KGSL_CONTEXT_PRIORITY_SHIFT;
++
+    int ret = safe_ioctl(dev->physical_device->local_fd, IOCTL_KGSL_DRAWCTXT_CREATE, &req);
+    if (ret)
+       return ret;
+@@ -1977,7 +1982,7 @@
+ 
+    device->has_raytracing = tu_kgsl_get_raytracing(fd);
+ 
+-   device->submitqueue_priority_count = 1;
++   device->submitqueue_priority_count = 4;
+    
+    device->timeline_type = vk_sync_timeline_get_type(&vk_kgsl_sync_type);
+ 

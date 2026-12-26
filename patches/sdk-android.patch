@@ -1,0 +1,497 @@
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -129,7 +129,11 @@
+     if(CMAKE_SYSTEM_PROCESSOR MATCHES "AMD64|x86_64")
+         set(REX_PLATFORM "linux-amd64")
+     elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|ARM64")
+-        set(REX_PLATFORM "linux-arm64")
++        if(ANDROID)
++            set(REX_PLATFORM "android-arm64")
++        else()
++            set(REX_PLATFORM "linux-arm64")
++        endif()
+     else()
+         set(REX_PLATFORM "linux-${CMAKE_SYSTEM_PROCESSOR}")
+     endif()
+@@ -205,6 +209,9 @@
+ )
+ 
+ include_directories(${REXGLUE_ROOT}/include)
++if(ANDROID)
++    add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:SHELL:-include ${REXGLUE_ROOT}/include/rex/android_compat.h>" -D_LIBCPP_ENABLE_EXPERIMENTAL)
++endif()
+ 
+ add_subdirectory(src/core)
+ add_subdirectory(src/filesystem)
+--- a/include/rex/android_compat.h
++++ b/include/rex/android_compat.h
+@@ -0,0 +1,45 @@
++#pragma once
++// What the NDK's libc++ lacks of C++20's <chrono>: clock_cast and the primary clock_time_conversion
++// template (rex/chrono specializes it). Included first in every C++ file of the Android build.
++#if defined(__cplusplus) && __cplusplus >= 202002L
++#include <chrono>
++#include <type_traits>
++#if defined(__ANDROID__) && !defined(__cpp_lib_chrono_clock_cast)
++#define __cpp_lib_chrono_clock_cast 1
++namespace std::chrono {
++template <class Dest, class Source>
++struct clock_time_conversion {};
++template <class Dest, class Source, class Duration>
++auto clock_cast(const time_point<Source, Duration>& t) {
++  if constexpr (is_same_v<Dest, Source>) return t;
++  else if constexpr (requires { clock_time_conversion<Dest, Source>{}(t); }) return clock_time_conversion<Dest, Source>{}(t);
++  else if constexpr (is_same_v<Source, system_clock>) return Dest::from_sys(t);
++  else return Source::to_sys(t);
++}
++}  // namespace std::chrono
++#endif
++#include <charconv>
++#include <cstdlib>
++#include <cstring>
++#if defined(__ANDROID__) && defined(_LIBCPP_VERSION) && _LIBCPP_VERSION < 200000
++namespace std {  // (floating-point from_chars came with libc++ 20)
++template <class T>
++  requires is_floating_point_v<T>
++from_chars_result from_chars(const char* first, const char* last, T& value, chars_format = chars_format::general) {
++  char text[128];
++  const size_t n = size_t(last - first) < sizeof(text) - 1 ? size_t(last - first) : sizeof(text) - 1;
++  memcpy(text, first, n);
++  text[n] = 0;
++  const char c = text[0] == '-' ? text[1] : text[0];
++  if (!((c >= '0' && c <= '9') || c == '.' || c == 'i' || c == 'n')) return {first, errc::invalid_argument};
++  char* end = text;
++  T parsed;
++  if constexpr (sizeof(T) == 4) parsed = strtof(text, &end);
++  else parsed = T(strtod(text, &end));
++  if (end == text) return {first, errc::invalid_argument};
++  value = parsed;
++  return {first + (end - text), errc{}};
++}
++}  // namespace std
++#endif
++#endif
+--- a/include/rex/main_android.h
++++ b/include/rex/main_android.h
+@@ -0,0 +1,6 @@
++#pragma once
++#include <cstdint>
++#include <android/api-level.h>
++namespace rex {
++inline int32_t GetAndroidApiLevel() { return android_get_device_api_level(); }
++}  // namespace rex
+--- a/include/rex/ui/surface_android.h
++++ b/include/rex/ui/surface_android.h
+@@ -0,0 +1,43 @@
++#pragma once
++#include <cstdint>
++#include <cstdlib>
++#include <android/native_window.h>
++#include <rex/ui/surface.h>
++namespace rex {
++namespace ui {
++class AndroidNativeWindowSurface final : public Surface {
++ public:
++  explicit AndroidNativeWindowSurface(ANativeWindow* window) : window_(window) {
++    if (window_) ANativeWindow_acquire(window_);
++  }
++  ~AndroidNativeWindowSurface() override {
++    if (window_) ANativeWindow_release(window_);
++  }
++  TypeIndex GetType() const override { return kTypeIndex_AndroidNativeWindow; }
++  ANativeWindow* window() const { return window_; }
++
++ protected:
++  bool GetSizeImpl(uint32_t& width_out, uint32_t& height_out) const override {
++    int w = window_ ? ANativeWindow_getWidth(window_) : 0;
++    int h = window_ ? ANativeWindow_getHeight(window_) : 0;
++    if (w <= 0 || h <= 0) return false;
++    // Smaller pictures when the app asks for it (the size it draws at): the system stretches them to the
++    // window while it puts them on the screen, at no cost for the GPU. The height asked for is that of a 16:9
++    // picture, which fills the width of a phone held upright. Read each time: the app may change it.
++    const char* text = std::getenv("REX_ANDROID_PICTURE_HEIGHT");
++    const int wanted = text ? std::atoi(text) : 0;
++    const int shown = w * 9 / 16 < h ? w * 9 / 16 : h;
++    if (wanted > 0 && wanted < shown) {
++      w = int(int64_t(w) * wanted / shown);
++      h = int(int64_t(h) * wanted / shown);
++    }
++    width_out = uint32_t(w);
++    height_out = uint32_t(h);
++    return true;
++  }
++
++ private:
++  ANativeWindow* window_;
++};
++}  // namespace ui
++}  // namespace rex
+--- a/include/rex/ui/window_sdl.h
++++ b/include/rex/ui/window_sdl.h
+@@ -73,6 +73,9 @@
+   // event handler.
+   void PerformClose();
+   void DestroySDLWindow();
++#if REX_PLATFORM_ANDROID
++  static bool AndroidLifecycle(void* window, SDL_Event* event);
++#endif
+ 
+   void ApplyCursorVisibilityNow();
+   void RearmCursorAutoHideTimer();
+--- a/include/rex/ui/windowed_app.h
++++ b/include/rex/ui/windowed_app.h
+@@ -26,7 +26,7 @@
+ 
+ #if REX_PLATFORM_ANDROID
+ // Multiple apps in a single library instead of separate executables.
+-#define XE_UI_WINDOWED_APPS_IN_LIBRARY 1
++// (one app per library here: the ordinary path)
+ #endif
+ 
+ namespace rex {
+--- a/src/core/CMakeLists.txt
++++ b/src/core/CMakeLists.txt
+@@ -89,7 +89,11 @@
+ )
+ 
+ if(UNIX)
+-    target_link_libraries(rexcore PRIVATE pthread rt dl)
++    if(ANDROID)
++        target_link_libraries(rexcore PRIVATE dl log android)
++    else()
++        target_link_libraries(rexcore PRIVATE pthread rt dl)
++    endif()
+ endif()
+ 
+ target_link_libraries(rexcore
+--- a/src/core/fiber_posix.cpp
++++ b/src/core/fiber_posix.cpp
+@@ -17,6 +17,54 @@
+ #include <cassert>
+ #include <ucontext.h>
+ 
++#if REX_PLATFORM_ANDROID
++// bionic has no makecontext/swapcontext: save the callee-saved registers on the
++// stack and swap stack pointers (kept in uc_mcontext.sp).
++extern "C" void rex_fiber_switch(unsigned long long* from_sp, unsigned long long to_sp);
++__asm__(R"(
++  .text
++  .p2align 2
++  .type rex_fiber_switch, %function
++  .hidden rex_fiber_switch
++  .globl rex_fiber_switch
++rex_fiber_switch:
++  sub sp, sp, #176
++  stp x19, x20, [sp, #0]
++  stp x21, x22, [sp, #16]
++  stp x23, x24, [sp, #32]
++  stp x25, x26, [sp, #48]
++  stp x27, x28, [sp, #64]
++  stp x29, x30, [sp, #80]
++  stp d8, d9, [sp, #96]
++  stp d10, d11, [sp, #112]
++  stp d12, d13, [sp, #128]
++  stp d14, d15, [sp, #144]
++  mrs x9, fpcr
++  str x9, [sp, #160]
++  mov x9, sp
++  str x9, [x0]
++  mov sp, x1
++  ldp x19, x20, [sp, #0]
++  ldp x21, x22, [sp, #16]
++  ldp x23, x24, [sp, #32]
++  ldp x25, x26, [sp, #48]
++  ldp x27, x28, [sp, #64]
++  ldp x29, x30, [sp, #80]
++  ldp d8, d9, [sp, #96]
++  ldp d10, d11, [sp, #112]
++  ldp d12, d13, [sp, #128]
++  ldp d14, d15, [sp, #144]
++  ldr x9, [sp, #160]
++  msr fpcr, x9
++  add sp, sp, #176
++  ret
++  .size rex_fiber_switch, .-rex_fiber_switch
++)");
++#endif
++
++#if REX_PLATFORM_ANDROID
++static int getcontext(ucontext_t*) { return 0; }
++#endif
+ namespace rex::thread {
+ 
+ thread_local Fiber* Fiber::tls_current_ = nullptr;
+@@ -42,12 +90,24 @@
+     delete f;
+     return nullptr;
+   }
++#if REX_PLATFORM_ANDROID
++  uintptr_t top = (reinterpret_cast<uintptr_t>(f->stack_.data()) + f->stack_.size()) & ~uintptr_t(15);
++  auto* frame = reinterpret_cast<uint64_t*>(top - 176);
++  for (int i = 0; i < 22; ++i) frame[i] = 0;
++  frame[11] = reinterpret_cast<uint64_t>(&Fiber::Trampoline);  // x30
++  uint64_t fpcr;
++  __asm__("mrs %0, fpcr" : "=r"(fpcr));
++  frame[20] = fpcr;
++  f->context_.uc_mcontext.sp = reinterpret_cast<uint64_t>(frame);
++  return f;
++#else
+   f->context_.uc_stack.ss_sp = f->stack_.data();
+   f->context_.uc_stack.ss_size = f->stack_.size();
+   f->context_.uc_link = nullptr;
+   // Trampoline reads entry_/arg_ from tls_current_ — no pointer splitting needed.
+   makecontext(&f->context_, &Fiber::Trampoline, 0);
+   return f;
++#endif
+ }
+ 
+ /*static*/ void Fiber::Trampoline() {
+@@ -59,7 +119,11 @@
+ void Fiber::SwitchTo(Fiber* target) {
+   Fiber* from = tls_current_;
+   tls_current_ = target;
++#if REX_PLATFORM_ANDROID
++  rex_fiber_switch(&from->context_.uc_mcontext.sp, target->context_.uc_mcontext.sp);
++#else
+   swapcontext(&from->context_, &target->context_);
++#endif
+ }
+ 
+ void Fiber::Destroy() {
+--- a/src/core/filesystem_posix.cpp
++++ b/src/core/filesystem_posix.cpp
+@@ -51,7 +51,15 @@
+ 
+ namespace filesystem {
+ 
++#if REX_PLATFORM_ANDROID
++int OpenAndroidContentFileDescriptor(const std::string_view, const char*) { return -1; }  // (no content:// files here)
++#endif
++
+ std::filesystem::path GetExecutablePath() {
++#if REX_PLATFORM_ANDROID
++  // The process is Android's own app_process: the app says where its folder is.
++  if (auto home = rex::platform::env::get("OUTRUN_HOME")) return std::filesystem::path(*home) / "outrun";
++#endif
+   char buff[FILENAME_MAX] = "";
+   readlink("/proc/self/exe", buff, FILENAME_MAX);
+   std::string s(buff);
+--- a/src/core/memory_posix.cpp
++++ b/src/core/memory_posix.cpp
+@@ -37,7 +37,7 @@
+ #include <linux/ashmem.h>
+ 
+ // TODO(tomc): Android or maybe na. idk
+-// #include "xenia/base/main_android.h"
++#include <rex/main_android.h>
+ #endif
+ 
+ namespace rex {
+@@ -446,7 +446,7 @@
+     return kFileMappingHandleInvalid;
+   }
+   char ashmem_name[ASHMEM_NAME_LEN];
+-  strlcpy(ashmem_name, path.c_str(), rex::countof(ashmem_name));
++  strlcpy(ashmem_name, path.c_str(), sizeof(ashmem_name));
+   if (ioctl(ashmem_fd, ASHMEM_SET_NAME, ashmem_name) < 0 ||
+       ioctl(ashmem_fd, ASHMEM_SET_SIZE, length) < 0) {
+     close(ashmem_fd);
+--- a/src/core/threading_posix.cpp
++++ b/src/core/threading_posix.cpp
+@@ -216,7 +216,7 @@
+ class PosixConditionBase {
+  public:
+   PosixConditionBase() {
+-#if REX_PLATFORM_LINUX
++#if REX_PLATFORM_GNU_LINUX  // (bionic has no robust mutexes)
+     // Use robust mutexes so waits can recover if owner thread terminates.
+     pthread_mutexattr_t attr;
+     if (pthread_mutexattr_init(&attr) == 0) {
+@@ -236,7 +236,7 @@
+   WaitResult Wait(std::chrono::milliseconds timeout) {
+     bool executed;
+     auto predicate = [this] { return this->signaled(); };
+-#if REX_PLATFORM_LINUX
++#if REX_PLATFORM_GNU_LINUX  // (bionic has no robust mutexes)
+     auto native_mutex = static_cast<pthread_mutex_t*>(mutex_.native_handle());
+     int lock_result = pthread_mutex_lock(native_mutex);
+     if (lock_result == EOWNERDEAD) {
+@@ -290,7 +290,7 @@
+       locks.reserve(handles.size());
+ 
+       for (size_t i = 0; i < handles.size(); ++i) {
+-#if REX_PLATFORM_LINUX
++#if REX_PLATFORM_GNU_LINUX  // (bionic has no robust mutexes)
+         auto native_mutex = static_cast<pthread_mutex_t*>(handles[i]->mutex_.native_handle());
+         int result = pthread_mutex_trylock(native_mutex);
+         if (result == 0 || result == EOWNERDEAD) {
+@@ -686,7 +686,7 @@
+     }
+     std::lock_guard<std::mutex> lock(android_pre_api_26_name_mutex_);
+     rex::string::copy_truncating(android_pre_api_26_name_, name,
+-                                 rex::countof(android_pre_api_26_name_));
++                                 sizeof(android_pre_api_26_name_));
+   }
+ #endif
+ 
+--- a/src/ui/CMakeLists.txt
++++ b/src/ui/CMakeLists.txt
+@@ -67,6 +67,8 @@
+     set(REXUI_PLATFORM_SOURCES
+         surface_win.cpp
+     )
++elseif(ANDROID)
++    set(REXUI_PLATFORM_SOURCES)
+ else()
+     set(REXUI_PLATFORM_SOURCES
+         surface_gnulinux.cpp
+@@ -138,7 +140,9 @@
+ endif()
+ 
+ # Platform-specific dependencies
+-if(NOT WIN32)
++if(ANDROID)
++    target_link_libraries(rexui PUBLIC android log)
++elseif(NOT WIN32)
+     find_package(PkgConfig REQUIRED)
+     pkg_check_modules(X11_XCB REQUIRED x11-xcb)
+     # Required, not optional: vulkan/api.h pulls in <wayland-client.h> on every
+--- a/src/ui/vulkan/vulkan_device.cpp
++++ b/src/ui/vulkan/vulkan_device.cpp
+@@ -202,6 +202,7 @@
+ 
+   bool ext_KHR_present_id = false;
+   bool ext_KHR_present_wait = false;
++  [[maybe_unused]] bool ext_EXT_global_priority = false;
+   if (with_swapchain) {
+     // #2.
+     XE_UI_VULKAN_STRUCT_EXTENSION(KHR_swapchain)
+@@ -209,6 +210,9 @@
+       // For the display timing log only.
+       XE_UI_VULKAN_LOCAL_EXTENSION(KHR_present_id)
+       XE_UI_VULKAN_LOCAL_EXTENSION(KHR_present_wait)
++#if REX_PLATFORM_ANDROID
++      XE_UI_VULKAN_LOCAL_EXTENSION(EXT_global_priority)
++#endif
+     }
+   }
+ 
+@@ -519,7 +523,16 @@
+     }
+     VkDeviceQueueCreateInfo& queue_create_info = queue_create_infos.emplace_back();
+     queue_create_info.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO;
++#if REX_PLATFORM_ANDROID
++    // This device only puts finished pictures on the screen; the game draws on one of its own. Ahead of the
++    // game's work on the GPU, or each picture waits behind the scenes queued after it.
++    static const VkDeviceQueueGlobalPriorityCreateInfoKHR high_priority = {
++        VK_STRUCTURE_TYPE_DEVICE_QUEUE_GLOBAL_PRIORITY_CREATE_INFO_KHR, nullptr,
++        VK_QUEUE_GLOBAL_PRIORITY_HIGH_KHR};
++    queue_create_info.pNext = ext_EXT_global_priority ? &high_priority : nullptr;
++#else
+     queue_create_info.pNext = nullptr;
++#endif
+     queue_create_info.flags = 0;
+     queue_create_info.queueFamilyIndex = uint32_t(queue_family_index);
+     queue_create_info.queueCount = uint32_t(queue_family.queues.size());
+--- a/src/ui/window_sdl.cpp
++++ b/src/ui/window_sdl.cpp
+@@ -29,6 +29,8 @@
+ 
+ #if REX_PLATFORM_WIN32
+ #include <rex/ui/surface_win.h>
++#elif REX_PLATFORM_ANDROID
++#include <rex/ui/surface_android.h>
+ #else
+ #include <X11/Xlib-xcb.h>
+ #include <rex/ui/surface_gnulinux.h>
+@@ -138,6 +140,9 @@
+   }
+   sdl_window_id_ = SDL_GetWindowID(sdl_window_);
+   sdl_app_context().RegisterWindow(sdl_window_id_, this);
++#if REX_PLATFORM_ANDROID
++  SDL_AddEventWatch(AndroidLifecycle, this);
++#endif
+ 
+   // Center on the requested display before fullscreen so SDL resolves
+   // fullscreen against it. 1-based enumeration order; 0 = system default.
+@@ -202,6 +207,9 @@
+     cursor_hide_timer_ = 0;
+   }
+   if (sdl_window_) {
++#if REX_PLATFORM_ANDROID
++    SDL_RemoveEventWatch(AndroidLifecycle, this);
++#endif
+     sdl_app_context().UnregisterWindow(sdl_window_id_);
+     SDL_DestroyWindow(sdl_window_);
+     sdl_window_ = nullptr;
+@@ -396,6 +404,14 @@
+       return std::make_unique<Win32HwndSurface>(hinstance, hwnd);
+     }
+   }
++#elif REX_PLATFORM_ANDROID
++  if (allowed_types & Surface::kTypeFlag_AndroidNativeWindow) {
++    auto* window = static_cast<ANativeWindow*>(
++        SDL_GetPointerProperty(props, SDL_PROP_WINDOW_ANDROID_WINDOW_POINTER, nullptr));
++    if (window) {
++      return std::make_unique<AndroidNativeWindowSurface>(window);
++    }
++  }
+ #else
+   if (allowed_types & Surface::kTypeFlag_WaylandSurface) {
+     auto* wl_display_ptr = static_cast<struct wl_display*>(
+@@ -419,6 +435,17 @@
+   return nullptr;
+ }
+ 
++#if REX_PLATFORM_ANDROID
++// Called while SDL pumps events, on the window's thread. In the background the system takes the surface away
++// (SDL then blocks that thread until the app is back, with a new surface).
++bool WindowSDL::AndroidLifecycle(void* window, SDL_Event* event) {
++  auto* self = static_cast<WindowSDL*>(window);
++  if (event->type == SDL_EVENT_DID_ENTER_BACKGROUND) self->OnSurfaceChanged(false);
++  if (event->type == SDL_EVENT_DID_ENTER_FOREGROUND) self->OnSurfaceChanged(true);
++  return true;
++}
++#endif
++
+ void WindowSDL::RequestPaintImpl() {
+   // Coalesce: at most one queued paint event at a time. Callable from non-UI
+   // threads; SDL_PushEvent is thread-safe.
+--- a/src/ui/windowed_app_main_sdl.cpp
++++ b/src/ui/windowed_app_main_sdl.cpp
+@@ -21,6 +21,12 @@
+ #include <rex/platform.h>
+ #include <rex/ui/windowed_app.h>
+ #include <rex/ui/windowed_app_context_sdl.h>
++#if REX_PLATFORM_ANDROID
++#include <SDL3/SDL_main.h>
++#include <rex/memory/utils.h>
++#include <rex/thread.h>
++void AndroidPrepare();  // the game's folder and graphics driver (its src/android_start.cpp)
++#endif
+ 
+ #if REX_PLATFORM_WIN32
+ #ifndef WIN32_LEAN_AND_MEAN
+@@ -37,6 +43,11 @@
+ namespace {
+ 
+ int RunWindowedApp(int argc, char** argv) {
++#if REX_PLATFORM_ANDROID
++  rex::memory::AndroidInitialize();
++  rex::thread::AndroidInitialize();
++  AndroidPrepare();
++#endif
+   auto remaining = rex::cvar::Init(argc, argv);
+   rex::cvar::ApplyEnvironment();
+   rex::InitLoggingEarly();
+--- a/thirdparty/CMakeLists.txt
++++ b/thirdparty/CMakeLists.txt
+@@ -275,7 +275,7 @@
+ 
+ # Linux video and audio backends. Both video drivers are always built so the
+ # one in use stays a runtime choice.
+-if(UNIX AND NOT APPLE)
++if(UNIX AND NOT APPLE AND NOT ANDROID)
+     set(SDL_X11               ON  CACHE BOOL "" FORCE)
+     set(SDL_WAYLAND           ON  CACHE BOOL "" FORCE)
+     set(SDL_ALSA              ON  CACHE BOOL "" FORCE)

@@ -62,6 +62,12 @@ constexpr wchar_t kWaitVariable[] = L"OUTRUN_RESTART_WAIT_PID";
 // Linux: the same relaunch with posix_spawn (this executable, the same
 // arguments from /proc/self/cmdline, the game folder as working directory).
 constexpr char kWaitVariableA[] = "OUTRUN_RESTART_WAIT_PID";
+#if defined(__ANDROID__)
+}  // namespace
+bool AndroidRelaunch();  // android_start.cpp: a small second activity opens the game again
+namespace {
+bool Relaunch() { return AndroidRelaunch(); }
+#else
 bool Relaunch() {
   std::error_code ec;
   const auto exe = outrun::posix::ExePath();
@@ -86,6 +92,7 @@ bool Relaunch() {
   REXLOG_ERROR("Restart prompt: could not start the game again (error {})", error);
   return false;
 }
+#endif
 
 [[maybe_unused]] const bool waitedForPrevious = [] {
   const char* text = std::getenv(kWaitVariableA);

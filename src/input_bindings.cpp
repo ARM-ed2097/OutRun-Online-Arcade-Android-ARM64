@@ -258,7 +258,15 @@ bool ApplyController(rex::input::X_INPUT_STATE* state) {
   // Start always pauses; Back keeps its own job unless it drives an action.
   uint16_t pass = in.buttons & kBitStart;
   if (!Bound(d, kBack)) pass |= in.buttons & kBitBack;
-  ToX(Synthesize(PadAmounts(d, in), GameConfig(), pass), *state);
+  auto amount = PadAmounts(d, in);
+  SteerWithDpad(d, in, amount);
+  ToX(Synthesize(amount, GameConfig(), pass), *state);
+  return true;
+}
+
+bool ApplyTouch(rex::input::X_INPUT_STATE* state) {
+  if (!state || !RaceActive()) return false;
+  ToX(FromTouch(FromX(*state), GameConfig()), *state);
   return true;
 }
 

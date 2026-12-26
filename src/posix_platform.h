@@ -26,6 +26,9 @@ inline std::filesystem::path ExePath() {
   char resolved[PATH_MAX] = {};
   if (!realpath(buffer, resolved)) return std::filesystem::path(buffer);
   return std::filesystem::path(resolved);
+#elif defined(__ANDROID__)
+  const char* home = std::getenv("OUTRUN_HOME");  // (android_start.cpp; /proc/self/exe is Android's own)
+  return std::filesystem::path(home ? home : ".") / "outrun";
 #else
   std::error_code ec;
   return std::filesystem::read_symlink("/proc/self/exe", ec);

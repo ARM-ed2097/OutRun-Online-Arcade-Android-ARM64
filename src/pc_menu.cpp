@@ -305,7 +305,11 @@ void LoadPrototypeSettings(const std::filesystem::path& configPath) {
                      : language == "5" ? "Spanish" : language == "6" ? "Italian" : "English (no text for this id)";
     REXLOG_INFO("Game language: {} (user_language = {})", name, language);
   }
+#if defined(__ANDROID__)
+  const bool fourByThree=false;  // 4:3 is the middle of the 16:9 frame, shown or not at once (ultrawide::Crop, TouchControls.java)
+#else
   const bool fourByThree=rex::cvar::GetFlagByName("outrun_aspect")=="1";
+#endif
   outrun::pointer::fourByThree=fourByThree;
   rex::cvar::SetFlagByName("video_mode_width",fourByThree?"1024":"1280");
   rex::cvar::SetFlagByName("video_mode_height",fourByThree?"768":"720");

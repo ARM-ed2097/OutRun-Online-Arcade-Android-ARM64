@@ -12,6 +12,7 @@
 // once. The box's own navigation is fixed, as the menus' is, so no binding can
 // lock the player out.
 #include "bindings_prompt.h"
+#include "ultrawide.h"
 #include "input_bindings.h"
 #include "keyboard_prompt.h"
 #include "menu_pointer.h"
@@ -399,7 +400,7 @@ class Box final : public rex::ui::ImGuiDialog {
     auto at = [&](float x, float y) { return ImVec2(std::floor(origin.x + x * scale), std::floor(origin.y + y * scale)); };
     ImDrawList* draw = ImGui::GetForegroundDrawList();
     const Bar bar(draw, scale);
-    const float panelW = std::min(kPanelW, gameW - 30);
+    const float panelW = std::min(kPanelW, (outrun::ultrawide::Cropped() ? 960.f : gameW) - 30);
     const float titleH = 64, noteH = 66, footerH = 58;
     const float panelH = titleH + kRows * (kRowH + kRowGap) - kRowGap + noteH + footerH;
     const float x0 = (gameW - panelW) / 2, y0 = std::floor((720 - panelH) / 2), x1 = x0 + panelW, y1 = y0 + panelH;

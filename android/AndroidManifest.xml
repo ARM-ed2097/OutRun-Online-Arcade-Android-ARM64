@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- tools/android/make-apk.sh sets the version, and the app's name in the system (APP_ID). -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="outrun.recomp">
+  <uses-sdk android:minSdkVersion="30" android:targetSdkVersion="34"/>
+  <uses-feature android:name="android.hardware.touchscreen" android:required="false"/>
+  <uses-feature android:name="android.hardware.gamepad" android:required="false"/>
+  <uses-permission android:name="android.permission.INTERNET"/>
+  <uses-permission android:name="android.permission.VIBRATE"/>
+  <!-- debuggable: tools/android/install.sh puts the game's files in the app's own folder with run-as, without root. -->
+  <application android:label="OutRun" android:icon="@mipmap/icon" android:isGame="true" android:appCategory="game" android:debuggable="true"
+      android:extractNativeLibs="true" android:hasCode="true" android:theme="@style/Game">
+    <activity android:name="outrun.recomp.Game" android:exported="true" android:launchMode="singleInstance" android:alwaysRetainTaskState="true" android:process=":game"
+        android:screenOrientation="sensorLandscape" android:preferMinimalPostProcessing="true"
+        android:configChanges="layoutDirection|locale|fontScale|orientation|uiMode|screenLayout|screenSize|smallestScreenSize|keyboard|keyboardHidden|navigation|density">
+      <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
+    </activity>
+    <activity android:name="outrun.recomp.Restart" android:exported="false" android:process=":restart" android:theme="@style/Game" android:excludeFromRecents="true"/>
+  </application>
+</manifest>

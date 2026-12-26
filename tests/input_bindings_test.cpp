@@ -109,6 +109,39 @@ int main() {
   out = Synthesize(PadAmounts(pad, in), 0, 0);
   CHECK(out.lx >= -20001 && out.lx <= -19999);
 
+  // The D-pad steers with custom bindings too, unless it has another job.
+  auto swapped = DefaultPad(0);
+  Assign(swapped, kAccelerate, 0, kLT);
+  Assign(swapped, kBrake, 0, kRT);
+  in = {};
+  in.buttons = kBitDLeft;
+  amount = PadAmounts(swapped, in);
+  SteerWithDpad(swapped, in, amount);
+  CHECK(Synthesize(amount, 0, 0).lx == -32767);
+  in.buttons = kBitDRight;
+  amount = PadAmounts(swapped, in);
+  SteerWithDpad(swapped, in, amount);
+  CHECK(Synthesize(amount, 0, 0).lx == 32767);
+  Assign(swapped, kGearDown, 0, kDLeft);
+  amount = PadAmounts(swapped, in);
+  SteerWithDpad(swapped, in, amount);
+  CHECK(Synthesize(amount, 0, 0).lx == 0);
+
+  // The touch controls: the accelerator accelerates in every Configuration, and Start still pauses.
+  for (int config = 0; config < 8; ++config) {
+    in = {};
+    in.rt = 255;
+    in.lx = 12000;
+    in.buttons = kBitStart;
+    out = FromTouch(in, config);
+    CHECK(PadValue(out, kConfigs[config][kAccelerate]) == 1.f && PadValue(out, kConfigs[config][kBrake]) == 0.f);
+    CHECK(out.lx == 12000 && (out.buttons & kBitStart));
+    in = {};
+    in.lt = 255;
+    out = FromTouch(in, config);
+    CHECK(PadValue(out, kConfigs[config][kBrake]) == 1.f && PadValue(out, kConfigs[config][kAccelerate]) == 0.f);
+  }
+
   // File round trip; unknown lines, reserved keys and duplicates are dropped.
   DeviceBindings kb = DefaultKeyboard(0, keysFor), cp = DefaultPad(2);
   Assign(kb, kBrake, 1, 0x10);

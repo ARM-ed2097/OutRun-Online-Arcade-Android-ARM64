@@ -230,6 +230,18 @@ inline std::array<float, kActionCount> PadAmounts(const DeviceBindings& d, const
       if (input > kNoPad && input < kPadCount) amount[a] = std::max(amount[a], PadValue(s, Pad(input)));
   return amount;
 }
+// The game steers with the D-pad too. Custom bindings keep that, unless they give the D-pad another job.
+bool Bound(const DeviceBindings& d, uint16_t input);
+inline void SteerWithDpad(const DeviceBindings& d, const PadState& s, std::array<float, kActionCount>& amount) {
+  if (Bound(d, kDLeft) || Bound(d, kDRight)) return;
+  if (s.buttons & kBitDLeft) amount[kSteerLeft] = 1;
+  if (s.buttons & kBitDRight) amount[kSteerRight] = 1;
+}
+// The touch controls (Android) name actions, not buttons: they send Configuration A's inputs, turned here into the
+// chosen Configuration's. The player's own bindings are for the gamepad in hand and leave them alone.
+inline PadState FromTouch(const PadState& s, int config) {
+  return Synthesize(PadAmounts(DefaultPad(0), s), config, s.buttons & kBitStart);
+}
 // Is this controller input bound to any action?
 inline bool Bound(const DeviceBindings& d, uint16_t input) {
   for (const auto& slots : d.slots)

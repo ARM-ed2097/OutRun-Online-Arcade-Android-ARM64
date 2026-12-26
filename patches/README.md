@@ -172,3 +172,15 @@ part of the range is not mapped, and the old path follows. Measured on the phone
 wrote nothing for sync, lwsync and eieio, which is enough on x86 only. They become sequentially consistent,
 acquire-release and release fences. On x86 the first would cost a real fence for nothing, so leave it out there.
 Steps for both: docs/LINUX-ARM64.md.
+
+`sdk-android.patch` (24 December 2026, Android only, after every Linux patch and the three above): the SDK as an
+Android library. The window's surface (released in the background, taken again on return), fibers without makecontext,
+the C++20 pieces the NDK's library lacks (`include/rex/android_compat.h`), no robust mutexes, and the queue that shows
+the pictures at high priority. All of it is behind Android checks, so the same tree still builds the other targets'
+code unchanged.
+
+`plume-android.patch` (after plume.patch): Plume takes its window from SDL on Android too, as it does on Linux.
+
+`turnip-kgsl-priority.patch` (Mesa 26.3.3, for the driver the Android app carries): Turnip accepted queue priorities on
+Qualcomm's KGSL kernel driver and ignored them; a high priority now reaches the kernel. Steps for all three:
+docs/ANDROID.md.

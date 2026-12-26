@@ -24,6 +24,7 @@
 #include <SDL3/SDL.h>
 #endif
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -51,6 +52,8 @@ constexpr uint32_t kScaleX = 0x82596C94;                           // float: wid
 constexpr uint32_t kCentredLeft = 0x828BDB1C;                      // float: (width - 640 * height / 480) / 2
 constexpr uint32_t kWidescreen = 0x828BDB20;                       // byte
 
+std::atomic<bool> g_cropped{false};  // only the middle 4:3 of a 1280x720 frame is shown (Crop)
+std::atomic<uint32_t> g_hud_layouts{0};  // HUD layout calls since the last Crop (logged once)
 uint32_t g_width = 0;          // the game frame's width when it is not 1280x720 / 1024x768, else 0
 float g_display_aspect = 0.0f;  // the display's, as found at start (0: unknown)
 
@@ -110,6 +113,7 @@ float WantedAspect(int setting, float display) {
 int g_hud_depth = 0;
 float g_hud_saved = 0.0f;
 float HudScale(uint8_t* base) {
+  if (!g_width) return 1.0e6f;  // cropped to 4:3: m = 0, as in the game's own 4:3
   const float w = LoadF(base, kScreenW), h = LoadF(base, kScreenH);
   const float k = h / 720.0f, sy = h / 480.0f;
   const bool edges = REXCVAR_GET(outrun_hud_position) == 0 || w < 1280.0f * k;
@@ -119,7 +123,8 @@ float HudScale(uint8_t* base) {
 struct HudScope {
   uint8_t* base;
   bool on;
-  explicit HudScope(uint8_t* b) : base(b), on(g_width != 0) {
+  explicit HudScope(uint8_t* b) : base(b), on(g_width != 0 || g_cropped.load(std::memory_order_relaxed)) {
+    if (on) g_hud_layouts.fetch_add(1, std::memory_order_relaxed);
     if (on && g_hud_depth++ == 0) {
       g_hud_saved = LoadF(base, kScaleX);
       StoreF(base, kScaleX, HudScale(base));
@@ -173,6 +178,15 @@ void Initialize(rex::ui::Window* window) {
 }
 
 uint32_t FrameWidth() { return g_width; }
+bool Crop(bool on) {
+  on = on && !g_width && !outrun::pointer::fourByThree;
+  if (g_cropped.exchange(on) != on) {
+    REXLOG_INFO("Aspect ratio: {} (no restart; {} HUD layouts before)", on ? "4:3, the middle of the 16:9 picture" : "whole picture",
+                g_hud_layouts.exchange(0));
+  }
+  return on;
+}
+bool Cropped() { return g_cropped.load(std::memory_order_relaxed); }
 bool CentreMenus() { return g_width != 0; }
 uint32_t WindowWidth(uint32_t height) {
   return g_width ? uint32_t(std::lround(double(height) * g_width / 720.0 / 2.0) * 2) : height * 16 / 9;

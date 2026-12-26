@@ -204,6 +204,11 @@ if(WIN32)
     configure_file(src/outrun.rc.in "${CMAKE_CURRENT_BINARY_DIR}/outrun.rc" @ONLY)
     add_executable(outrun WIN32 ${OUTRUN_SOURCES})
     target_sources(outrun PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/outrun.rc")
+elseif(ANDROID)
+    # An app is a library its Java side loads (docs/ANDROID.md).
+    add_library(outrun SHARED ${OUTRUN_SOURCES} src/android_start.cpp src/android_touch.cpp)
+    set_target_properties(outrun PROPERTIES OUTPUT_NAME main)
+    target_link_libraries(outrun PRIVATE android log)
 else()
     add_executable(outrun ${OUTRUN_SOURCES})
 endif()
@@ -253,8 +258,8 @@ if(WIN32)
 else()
     # Linux (src/win32_compat.h): SDL3 for the pad, keys and window, dlopen/dlsym.
     # (atomic: std::atomic of the menu pointer's structs, which are not lock-free)
-    if(APPLE)
-        # macOS: no separate libatomic (compiler-rt has the helpers); Cocoa for SDL's windows.
+    if(APPLE OR ANDROID)
+        # No separate libatomic (compiler-rt has the helpers); on macOS Cocoa for SDL's windows.
         target_link_libraries(outrun PRIVATE ${CMAKE_DL_LIBS})
     else()
         target_link_libraries(outrun PRIVATE ${CMAKE_DL_LIBS} atomic)
@@ -428,7 +433,7 @@ if(WIN32 AND OUTRUN_NATIVE_RENDERER)
     # Settings > HUD = HD: the redrawn HUD art (tools/hud-art/make_hud_art.py), beside the exe in hud.
     add_custom_command(TARGET outrun POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/native/hud" "$<TARGET_FILE_DIR:outrun>/hud")
-elseif((CMAKE_SYSTEM_NAME STREQUAL "Linux" OR APPLE) AND OUTRUN_NATIVE_RENDERER)
+elseif((CMAKE_SYSTEM_NAME STREQUAL "Linux" OR ANDROID OR APPLE) AND OUTRUN_NATIVE_RENDERER)
     # macOS uses this path too: Plume's Vulkan backend on MoltenVK, and the
     # macOS libdxcompiler.dylib that XenosRecomp ships (lib/arm64, universal).
     # The same renderer on Linux: Plume's Vulkan backend only (SDL windows:
