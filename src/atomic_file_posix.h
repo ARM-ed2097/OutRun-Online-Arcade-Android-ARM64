@@ -6,6 +6,7 @@
 #pragma once
 #if !defined(_WIN32)
 #include <fcntl.h>
+#include <stdio.h>
 #include <unistd.h>
 
 #include <atomic>
@@ -47,6 +48,11 @@ inline void WriteStaged(const std::filesystem::path& path, const std::string& by
       if (::rename(staging.c_str(), path.c_str())) error = errno;
     } else if (::link(staging.c_str(), path.c_str())) {
       error = errno;  // EEXIST when another first launch won
+#if defined(__ANDROID__)
+      // Android refuses hard links to apps. This is as safe: one step, and it never replaces a file either.
+      if (error == EACCES || error == EPERM)
+        error = ::renameat2(AT_FDCWD, staging.c_str(), AT_FDCWD, path.c_str(), RENAME_NOREPLACE) ? errno : 0;
+#endif
     }
   }
   if (!replace || error) ::unlink(staging.c_str());
