@@ -24,12 +24,17 @@
 #include <cstring>
 #include <fstream>
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <mutex>
 #include <string>
 #include <thread>
 
 #include <SDL3/SDL.h>
+
+#include "input_bindings.h"
+#include "keyboard_context.h"
 
 // The game's folder, inside the app's private files.
 #ifndef OUTRUN_ANDROID_FOLDER
@@ -121,10 +126,20 @@ std::mutex g_life_mutex;
 std::condition_variable g_life_changed;
 bool g_background = false;
 
+// Leaving in the middle of a race: Start is pressed for the player, and the game goes on until its pause menu is there.
+constexpr int64_t kStartMs = 120, kMenuMs = 700;
+std::atomic<int64_t> g_left_race{0};  // when; 0: it was not a race
+std::atomic<bool> g_time_lost{false};
+int64_t NowMs() {
+  return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
 bool Lifecycle(void*, SDL_Event* event) {
   if (event->type == SDL_EVENT_WILL_ENTER_BACKGROUND || event->type == SDL_EVENT_DID_ENTER_FOREGROUND) {
     std::lock_guard<std::mutex> lock(g_life_mutex);
-    g_background = event->type == SDL_EVENT_WILL_ENTER_BACKGROUND;
+    const bool leaves = event->type == SDL_EVENT_WILL_ENTER_BACKGROUND;
+    if (leaves && !g_background) g_left_race = outrun::bindings::RaceNow() ? NowMs() : 0;
+    g_background = leaves;
     g_life_changed.notify_all();
   }
   return true;
@@ -134,8 +149,23 @@ bool Lifecycle(void*, SDL_Event* event) {
 
 void AndroidWaitForeground() {
   std::unique_lock<std::mutex> lock(g_life_mutex);
+  if (!g_background) return;
+  const int64_t left = g_left_race;
+  if (left && NowMs() - left < kMenuMs && !outrun::keyboard::menuActive.load()) return;
+  if (left) LOG("left in a race: %s after %d ms", outrun::keyboard::menuActive.load() ? "pause menu" : "no pause menu", int(NowMs() - left));
   g_life_changed.wait(lock, [] { return !g_background; });
+  g_time_lost = true;
 }
+
+// Start, held for the first player (keyboard_input.h: that slot is read without the focus and whatever pad is connected).
+bool AndroidStartHeld() {
+  const int64_t left = g_left_race;
+  return left && NowMs() - left < kStartMs;
+}
+
+// Once after the game stood still. Its main loop makes one step for each 1/60 s since the last look at the clock: without
+// this it would drive on, all at once, for as long as the player was away.
+bool AndroidTimeLost() { return g_time_lost.exchange(false); }
 
 void AndroidPrepare() {
   SDL_AddEventWatch(Lifecycle, nullptr);

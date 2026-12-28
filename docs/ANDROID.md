@@ -60,6 +60,7 @@ An Adreno chip that Turnip does not know (5xx and older, or a very new one) need
   the middle of it, which is what the game's own 4:3 shows, and the race display moves in (`ultrawide::Crop` in
   `src/ultrawide.cpp`).
 - A connected gamepad hides the controls. A touch brings them back.
+- Leaving a race (Home, the notification shade, screen off) opens the game's pause menu, and the race waits for you.
 
 ## Build it
 
@@ -148,5 +149,5 @@ code. Without one, expect somewhat less; the difference was not measured. To use
 - Any phone other than the A70, and any graphics chip other than the Adreno 612.
 - `install.sh`: on the test phone the files were copied another way, with root.
 - `make-apk.sh` with Google's own SDK tools: it ran here with stand-ins for some of them.
-- Exit Game from the menu, and the automatic restart after changing Render Scale.
+- The pause when you leave a race, with a real gamepad connected or in a multiplayer race.
 - Multiplayer. **Check for Updates** looks at the PC downloads and is no use here.

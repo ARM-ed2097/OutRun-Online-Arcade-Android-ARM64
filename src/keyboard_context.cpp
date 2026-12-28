@@ -43,9 +43,16 @@ REXCVAR_DEFINE_BOOL(outrun_test_freeze, false, "OutRun/Diagnostics",
                     "Test (set mid-run by a script's cvar= item): the main loop runs no game steps while on, so the "
                     "same picture is drawn again and again (settings compared on one picture); never set in a release");
 
+#if defined(__ANDROID__)
+bool AndroidTimeLost();  // android_start.cpp
+#endif
+
 // The main loop's step count (sub_820F35C8, FPS-NOTES.md 1): 0 while outrun_test_freeze is on.
 REX_HOOK_RAW(sub_820F35C8) {
   __imp__sub_820F35C8(ctx,base);
+#if defined(__ANDROID__)
+  if(AndroidTimeLost())ctx.r3.u64=0;
+#endif
   if(REXCVAR_GET(outrun_test_freeze)) {
     ctx.r3.u64=0;
     // No step, so nothing polls the pad: the script is read here instead (its shots, cvars and the unfreeze).

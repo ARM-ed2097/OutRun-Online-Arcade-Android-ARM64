@@ -16,6 +16,9 @@
 #include "input_bindings.h"
 
 REXCVAR_DECLARE(int32_t, mnk_user_index);
+#if defined(__ANDROID__)
+bool AndroidStartHeld();  // android_start.cpp: the player left in a race
+#endif
 
 // Preserve button taps that begin and end between guest input polls. Continuous
 // steering and triggers still use the SDK's live state without added latency.
@@ -174,6 +177,13 @@ class OutrunKeyboardInput : public InputDriver,
         pulse_.Clear();
         contextKeys_.Clear();
       }
+#if defined(__ANDROID__)
+      if (state && AndroidStartHeld()) {
+        if (result != X_ERROR_SUCCESS) *state = {};
+        state->gamepad.buttons = uint16_t(state->gamepad.buttons) | 0x0010;
+        result = X_ERROR_SUCCESS;
+      }
+#endif
     }
     return result;
   }
